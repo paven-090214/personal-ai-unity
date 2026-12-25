@@ -44,6 +44,49 @@
 - 임시 씬에서 모델을 각각 렌더링해 `Private/KeiPreview.png` 및 `Private/OfficePreview.png`에 저장했다. 맵의 바닥 높이는 약 -0.12m다. 기존 Office 씬에 배치는 보류했다.
 - Unity 6000.1.4f1과 URP 17.1.0을 유지했다. [Unity 지원 정책](https://unity.com/releases/unity-6/support)에 따라 장기 지원 버전 전환은 별도 검증한다. 임시 검사 코드를 제거하고 최종 컴파일 종료 코드 0을 확인했다. 로컬 로그는 `Logs/AssetCheck2.log`, `Logs/MapBind.log`, `Logs/Preview2.log`, `Logs/AssetFinal.log`에 있다.
 
+## 2026-12-25 — 후속 설계 결정 및 기록 보완
+
+- 관찰 카메라 방향을 결정했다. 1단계 Fixed(5번째 이미지 구도), 이동 검증 이후 Follow 및 전환 버튼, 후속 Preset/Free/Auto 모드 순으로 진행한다.
+- 자율 행동과 경험 기반 학습을 구분하며 기존 기억 시스템을 활용하는 방향을 결정했다. LLM 가중치 학습은 초기 범위가 아니다.
+- 실제 독서는 Unity의 책 상호작용과 Personal-AI의 문서 읽기·책갈피 기능을 연결하는 방향으로 정했다.
+- Git 추적 씬의 비공개 에셋 참조 문제를 점검하고, 필요하면 시험 씬과 구매 에셋을 사용하는 씬을 분리하는 방안을 추가했다.
+- 원본 에셋 두 ZIP을 분석용으로 ChatGPT 대화에 제공했다. 이전 기록의 로컬 보관 방침과 실제 제공 사실을 구분한다. 해당 제공에 대한 라이선스 허용 범위는 확인되지 않았으며, 추가 외부 업로드나 원격 공유 전 확인이 필요하다.
+
+커밋 정보 보완: 구매 모델 확인 및 가져오기 작업은 Codex 보고 기준 로컬 커밋 `072f8d5`에 기록되었고 보고 당시 원격 푸시는 하지 않았다고 전달받았다. 실제 Git 로그 및 이후 푸시 여부는 로컬 저장소에서 확인해야 한다. 이 후속 문서 수정에 대한 별도의 신규 커밋은 확인되지 않았다.
+
+검증: 문서에 합의된 방향을 반영했다. Fixed/Follow 카메라, 애니메이션 및 이동, 경험 학습, 실제 독서, 씬 분리는 구현 완료로 기록하지 않는다. 실제 Unity/Git 검증 이후 기록을 추가한다.
+
+## 2026-12-25 — Fixed 카메라와 Humanoid 검증
+
+- 기존 `Assets/Scenes/Office.unity`는 Git 기준 변경이 없다. Editor에 미저장 변경이 있어 별도 `Private/CheckProject`에서 Play를 실행했다. 검증한 씬과 원래 프로젝트의 `Assets/Private/Scenes/Office.unity`는 바이트 단위로 일치하고 원래 Editor의 가져오기 기록도 확인했다. 열린 Editor의 미저장 내용은 저장하거나 변경하지 않았다.
+- [KinemIQ v1.0](https://github.com/Kinemiq/free-game-animations/releases/tag/v1.0)의 Quaternius CC0 원본에서 마네킹과 Idle_relaxed, Walk_forwards를 사용했다. 두 클립은 마네킹 Avatar를 공유하며 케이의 Humanoid 리그에서 실행된다. Idle 2.5초, Walking 1.3초다.
+- Fixed 카메라는 위치 (-3.48, 1.97, -5.48), 회전 (11°, 31.5°, 0°), 수직 시야각 59°다. 조명은 방향광 강도 1.08, 그림자 강도 0.65다. 케이와 사무실의 크기 배율은 1이다. 첫 구도에서 의자에 가려져 시작점을 오른쪽 통로로 조정했다.
+- `Private/CheckProject/Logs/FinalPlay.log`와 `Review16x9.log`에서 Idle → Walking → Idle, 1.7m 이동, 카메라 위치·회전 변화 0, 루트 모션 비활성, 정상 종료를 확인했다. 수동 입력은 끄고 모터에 속도를 직접 전달했다. 2:1 캡처는 `Private/Frame22.png`, `Private/Frame46.png`, 16:9는 `Private/Review16x9.png`에 있다.
+- 16:9에서 시작 자세의 전신이 보였으며 실제 바닥 기준 최저점은 약 7mm 위였다. 걷기 중 최저점은 캐릭터 원점 기준 -16.35~+15.07mm였다. 원점이 바닥보다 10mm 높으므로 실제 바닥 기준 약 -6~+25mm다. 발목의 높이 변화는 약 20cm였다.
+- 첫 검증 사본의 VRM 가져오기에서 셰이더를 찾지 못해 재가져오기로 해결했다. URP가 실시간 면광원 3개에 경고를 출력했다. 원래 Editor에서 직접 키 입력과 Game 뷰는 미검증이다.
+- Git 인덱스에서 추출한 `Private/CleanProject`는 기본 씬의 루트 3개, 누락 컴포넌트 0개, 두 Humanoid 클립을 확인했다. 구매 모델, 비공개 씬, 미리보기는 Git 제외 대상이다.
+- 원본 ZIP은 이전 검사 당시 프로젝트 루트에 있었지만 이번에는 찾지 못했다. 작업용 VRM과 FBX, Blender 복사본은 남아 있고 Unity 에셋은 검증 사본과 일치한다. 원본 ZIP의 현재 위치는 미확인이다.
+
+## 2026-12-25 — Fixed 카메라 자동 왕복 시연
+
+- 비공개 Office 씬을 바탕으로 `Assets/Private/Scenes/FixedWalkDemo.unity`를 추가했다. 수동 입력은 이 씬에서만 껐다. `FixedWalkDemo`는 모터에 이동 속도를 전달하며, 양쪽 끝에서 2초씩 기다리고 1.02m/s로 1.7m를 왕복한다.
+- 검증용 Unity 프로젝트에서 Play를 실행해 30fps 기준 17초 동안 두 번의 왕복과 다음 출발을 확인했다. Idle과 Walking 전환, 양 끝 위치, 이동 방향, 카메라 고정과 루트 모션 비활성 검사를 통과했다. 로컬 로그는 `Private/CheckProject/Logs/DemoPlay.log`에 있다.
+- 원래 프로젝트에 새 씬과 스크립트가 검증본과 동일하게 저장됐음을 확인했다. 열린 Editor의 미저장 작업과 기존 씬은 보존했다.
+
+## 2026-12-25 — Idle, Walk, Turn 비교 검증
+
+- `docs/view/walk_1.mp4`의 2.6초와 2.7초 사이에 정면에서 후면으로 바뀌었다. 기존 모터에서 속도의 방향을 즉시 회전에 적용하는 것이 원인이다. 원본 마네킹과 케이에서 클립당 60개 시점을 샘플링했다. Idle_relaxed 평균 발목 간격은 마네킹 50.7cm, 케이 44.4cm이고, Walk_forwards 최대 왼쪽 무릎 굽힘은 각각 87.7°, 82.4°였다. 넓은 자세와 큰 굽힘이 원본에서도 관찰됐다.
+- [KinemIQ CC0 팩](https://github.com/Kinemiq/free-game-animations)의 동봉 이용 조건을 확인했다. Walk_formal과 Idle_talking을 추가했다. Walk_formal도 케이에서 무릎 굽힘이 84.2°여서 두 개선안 모두 발과 손의 IK 보정을 적용했다. Idle_arms_folded_waiting은 팔짱 자세라 비교에서 제외했다.
+- `Assets/Private/Scenes/GaitComparison.unity`의 Play 기본값은 2번이다. 1번은 기존 Idle_relaxed와 Walk_forwards, 2번은 같은 클립에 자세·보행 보정, 3번은 Idle_talking과 Walk_formal에 좁은 자세와 작은 팔 움직임을 적용한다. 기존 컨트롤러와 FixedWalkDemo 씬을 유지했다.
+- 검증 사본에서 30fps로 각 13초씩 시험했다. 기존/2번/3번 순서로 대기 발목 간격은 48.5/19/17cm, 걷기 구간 최대 왼쪽 무릎 굽힘은 85.3/53.1/52.1°였다. 프레임당 최대 회전은 180/4.17/4.17°였다. 2번과 3번에서 지지 발목의 한 걸음 내 최대 이동은 3.1/3.7mm, 신발 최저점은 바닥 위 0.8~3.7/0.8~4.2mm였다.
+- 머리카락 6개와 옷자락 5개 Spring Bone 체인의 설정을 유지했다. 캐릭터 기준 뒤쪽 머리카락과 옷자락 끝 관절의 프레임 간 최대 변위는 기존 90.6/29.8cm, 2번 3.6/1.2cm, 3번 3.5/1.2cm였다. 이는 대표 관절의 측정값이며 전체 메시의 충돌 검사는 별도로 남겼다.
+- 원본 샘플 검사와 Play 비교 로그는 로컬 `Private/CheckProject/Logs/`에 보관했다. 검증 스크립트가 선택 메서드를 호출해 세 동작을 시험했고, 실제 키 입력과 열린 원래 Editor의 Play는 별도 확인이 필요하다.
+
+## 2026-12-25 — 공개 저장소의 추적 범위 정리
+
+- 구매 모델과 FBX, 관련 컨트롤러, 참고 이미지와 영상, 로컬 시험 파일을 Git에서 제외했다. 이미 스테이징된 애니메이션 파일도 인덱스에서 제외했다.
+- 로컬 기본 씬 편집본에 구매 모델 참조가 있어 기존 커밋의 기본 씬을 유지했다. 공개 저장소에는 `Assets/Scripts/`의 코드와 해당 .meta, 문서 및 제외 규칙을 반영한다.
+
 ## 이후 기록 형식
 
 ```markdown

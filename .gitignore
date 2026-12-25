@@ -10,6 +10,7 @@
 /[Rr]ecordings/
 /[Cc]rashReports/
 /[Pp]roject[Ss]ettings/[Pp]ackages/com.unity.testtools.codecoverage/
+/ProjectSettings/SceneTemplateSettings.json
 
 # Local IDE settings and generated project files.
 /.vs/
@@ -33,15 +34,62 @@
 Thumbs.db
 .DS_Store
 
-# Keep licensed assets and Unity-generated sidecars local.
-/kei_v1.0.zip
-/office_v1.2.zip
+# Local models, animation sources, dependent controllers and private scenes.
 /Assets/Private/
 /Assets/Private.meta
+/Assets/Animations/
+/Assets/Animations.meta
 /Private/
+/docs/view/
+*.zip
+*.7z
+*.rar
 *.unitypackage
+*.fbx
+*.vrm
+*.vrma
+*.blend
+*.obj
+*.dae
+*.gltf
+*.glb
+*.pmx
+*.pmd
+*.3ds
+*.stl
+*.usd
+*.usda
+*.usdc
+*.usdz
+*.abc
+*.bvh
+*.fbm/
+*.fbm.meta
+*.fbx.meta
+*.vrm.meta
+*.vrma.meta
+*.blend.meta
+*.obj.meta
+*.dae.meta
+*.gltf.meta
+*.glb.meta
+*.pmx.meta
+*.pmd.meta
+*.3ds.meta
+*.stl.meta
+*.usd.meta
+*.usda.meta
+*.usdc.meta
+*.usdz.meta
+*.abc.meta
+*.bvh.meta
 *.blend1
 *.blend2
+*.mp4
+*.mov
+*.webm
+*.avi
+*.mkv
 
 # Local credentials.
 .env
