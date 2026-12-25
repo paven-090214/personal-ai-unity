@@ -18,6 +18,7 @@ namespace PersonalAI.Diagnostics
         private Font font;
         private bool hidden;
         private MotionGrid grid;
+        private Quaternion followHeading;
 
         private void Start()
         {
@@ -36,7 +37,8 @@ namespace PersonalAI.Diagnostics
         {
             if (view == 0) return;
             var center = actor.Position + Vector3.up * 0.89f;
-            var offset = view == 1 ? actor.transform.forward : -actor.transform.right;
+            followHeading = Quaternion.Slerp(followHeading, actor.transform.rotation, 1f - Mathf.Exp(-Time.deltaTime * 9f));
+            var offset = followHeading * (view == 1 ? Vector3.forward : Vector3.left);
             viewCamera.transform.position = center + offset * 2.9f + Vector3.up * 0.38f;
             viewCamera.transform.LookAt(center);
         }
@@ -44,6 +46,7 @@ namespace PersonalAI.Diagnostics
         private void SetView(int next)
         {
             view = next;
+            followHeading = actor.transform.rotation;
             grid.Show(view != 0);
             viewCamera.orthographic = view != 0;
             viewCamera.orthographicSize = view == 0 ? fixedSize : 1.08f;
@@ -64,7 +67,7 @@ namespace PersonalAI.Diagnostics
                 if (GUI.Button(new Rect(12, 12, 80, 30), "메뉴", button)) hidden = false;
                 return;
             }
-            GUILayout.BeginArea(new Rect(12, 12, 330, 155), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(12, 12, 330, 180), GUI.skin.box);
             GUILayout.BeginHorizontal();
             foreach (var point in destinations)
                 if (GUILayout.Button(point.name, button, GUILayout.Height(30))) actor.MoveTo(point.position);
@@ -82,6 +85,10 @@ namespace PersonalAI.Diagnostics
             if (GUILayout.Button("측면", button, GUILayout.Height(30))) SetView(2);
             if (GUILayout.Button("숨기기", button, GUILayout.Height(30))) hidden = true;
             GUILayout.EndHorizontal();
+            GUI.enabled = !actor.Active;
+            if (GUILayout.Button(actor.Legacy ? "이전 동작" : "개선 동작", button, GUILayout.Height(28)))
+                actor.Legacy = !actor.Legacy;
+            GUI.enabled = true;
             string status = actor.State switch
             {
                 MoveState.Starting => "출발",
@@ -97,7 +104,7 @@ namespace PersonalAI.Diagnostics
             GUILayout.EndArea();
             var input = Event.current;
             if (view == 0 && input.type == EventType.MouseDown && input.button == 0 &&
-                !new Rect(12, 12, 330, 155).Contains(input.mousePosition))
+                !new Rect(12, 12, 330, 180).Contains(input.mousePosition))
             {
                 var pixel = new Vector3(input.mousePosition.x, Screen.height - input.mousePosition.y);
                 if (Physics.Raycast(viewCamera.ScreenPointToRay(pixel), out var hit, 40f, floor))

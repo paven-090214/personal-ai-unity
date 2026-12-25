@@ -18,7 +18,9 @@ namespace PersonalAI.Character
         private float degreesPerStep;
         private float elapsed;
         private int steps;
-        private const float StepTime = 0.31f;
+        private float stepTime;
+        public bool Legacy { get; set; }
+        public int Steps => steps;
         public float ArmSwing { get; private set; }
         private Vector3 leftOffset, rightOffset;
         private Quaternion leftRotation, rightRotation;
@@ -37,7 +39,10 @@ namespace PersonalAI.Character
         {
             center = actor.position;
             heading = actor.rotation;
-            steps = Mathf.Max(2, Mathf.CeilToInt(Mathf.Abs(degrees) / 45f) * 2);
+            float angle = Mathf.Abs(degrees);
+            steps = Legacy ? Mathf.Max(2, Mathf.CeilToInt(angle / 45f) * 2)
+                : Mathf.Max(2, Mathf.CeilToInt(angle / 45f));
+            stepTime = Legacy ? 0.31f : Mathf.Clamp(0.15f + angle / (steps * 275f), 0.21f, 0.34f);
             degreesPerStep = degrees / steps;
             elapsed = 0f;
             calibrated = false;
@@ -61,13 +66,14 @@ namespace PersonalAI.Character
                 if (weight <= 0f) enabled = false;
                 return;
             }
-            elapsed = Mathf.Min(elapsed + Time.deltaTime, steps * StepTime);
-            float progress = elapsed / StepTime;
+            elapsed = Mathf.Min(elapsed + Time.deltaTime, steps * stepTime);
+            float progress = elapsed / stepTime;
             int step = Mathf.Min(Mathf.FloorToInt(progress), steps - 1);
             float blend = Mathf.SmoothStep(0f, 1f, progress - step);
-            motor.ApplyPose(center, Quaternion.AngleAxis((step + blend) * degreesPerStep, Vector3.up) * heading);
+            float rotation = Legacy ? step + blend : Mathf.Lerp(progress, step + blend, 0.2f);
+            motor.ApplyPose(center, Quaternion.AngleAxis(rotation * degreesPerStep, Vector3.up) * heading);
             ArmSwing = Mathf.Sin(progress * Mathf.PI) * 5f;
-            if (elapsed >= steps * StepTime)
+            if (elapsed >= steps * stepTime - 0.00001f)
             {
                 Complete = true;
                 releasing = true;
@@ -92,7 +98,7 @@ namespace PersonalAI.Character
                 calibrated = true;
             }
 
-            float progress = elapsed / StepTime;
+            float progress = elapsed / stepTime;
             int step = Mathf.Min(Mathf.FloorToInt(progress), steps - 1);
             float fraction = progress - step;
             float swing = Mathf.Sin(fraction * Mathf.PI);
@@ -114,6 +120,7 @@ namespace PersonalAI.Character
             var target = center + yaw * offset;
             float ground = contact ? contact.GroundAt(target, center.y) : center.y;
             float offsetY = contact ? contact.SoleOffset : soleOffset;
+            if (!Legacy) offsetY = Mathf.Max(0f, offsetY - 0.008f);
             target.y += ground - center.y + (moving ? 0.048f * swing : 0f) - offsetY;
             animator.SetIKPositionWeight(foot, weight);
             animator.SetIKRotationWeight(foot, weight);

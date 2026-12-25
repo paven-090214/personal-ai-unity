@@ -11,6 +11,8 @@ namespace PersonalAI.Character
             public Vector3 Anchor;
             public bool HasPrevious;
             public bool Locked;
+            public float Grip;
+            public Quaternion LastRotation;
         }
 
         private readonly Support left = new Support();
@@ -20,7 +22,8 @@ namespace PersonalAI.Character
         [SerializeField] private LayerMask groundLayers = 1 << 30;
         [SerializeField] private float soleOffset = 0.018f;
         [SerializeField] private float toeLength = 0.16f;
-        [SerializeField] private float shoeClearance = 0.012f;
+        [SerializeField] private float shoeClearance = 0.004f;
+        [SerializeField] private float stanceDrop = 0.013f;
         public float SoleOffset => soleOffset;
         public bool CorrectSoles { get; set; }
         public bool StraightWalk { get; set; }
@@ -35,6 +38,7 @@ namespace PersonalAI.Character
         {
             left.HasPrevious = right.HasPrevious = false;
             left.Locked = right.Locked = false;
+            left.Grip = right.Grip = 0f;
         }
 
         private void OnAnimatorIK(int layerIndex)
@@ -50,8 +54,8 @@ namespace PersonalAI.Character
             if (CorrectSoles)
             {
                 float lateral = Mathf.Clamp((0.05f - width) * 0.5f, 0f, 0.055f);
-                CorrectSole(AvatarIKGoal.LeftFoot, left, l, lh, -lateral);
-                CorrectSole(AvatarIKGoal.RightFoot, right, r, rh, lateral);
+                CorrectSole(AvatarIKGoal.LeftFoot, left, l, lr, lh, -lateral);
+                CorrectSole(AvatarIKGoal.RightFoot, right, r, rr, rh, lateral);
                 return;
             }
             float separation = StraightWalk ? Mathf.Clamp((0.045f - width) * 0.5f, 0f, 0.05f)
@@ -71,7 +75,7 @@ namespace PersonalAI.Character
             // The IK goal follows the ankle, while the shoe extends below it as the toes roll.
             if (!CorrectSoles) return height;
             float trailing = Mathf.Clamp01(-Vector3.Dot(position - actor.position, actor.forward) / 0.3f);
-            return height - shoeClearance - 0.06f * Mathf.Max(0f, -forward.y) - 0.03f * trailing;
+            return height - shoeClearance - 0.06f * Mathf.Max(0f, -forward.y) - 0.018f * trailing;
         }
 
         public float GroundAt(Vector3 point, float fallback)
@@ -82,23 +86,40 @@ namespace PersonalAI.Character
 
         private float Height(Vector3 point) => point.y - GroundAt(point, float.NegativeInfinity);
 
-        private void CorrectSole(AvatarIKGoal foot, Support support, Vector3 position, float height, float lateral)
+        private void CorrectSole(AvatarIKGoal foot, Support support, Vector3 position,
+            Quaternion rotation, float height, float lateral)
         {
             float lift = Mathf.Clamp(-height, 0f, 0.075f);
+            bool wasTracking = support.HasPrevious;
             var travel = Vector3.ProjectOnPlane(position - support.Previous, Vector3.up);
-            bool planted = support.HasPrevious && height < 0.025f && travel.magnitude < 0.35f * Time.deltaTime;
+            float maxSpeed = support.Locked ? 0.45f : 0.35f;
+            bool planted = support.HasPrevious && height < (support.Locked ? 0.035f : 0.025f)
+                && travel.magnitude < maxSpeed * Time.deltaTime;
             if (planted && !support.Locked) support.Anchor = position;
             support.Locked = planted;
             support.Previous = position;
             support.HasPrevious = true;
             var offset = Vector3.up * lift + actor.right * lateral;
-            if (planted)
+            // Lower a nearly flat shoe near the floor without pulling the swinging foot down.
+            float nearGround = Mathf.Clamp01((0.035f - height) / 0.022f);
+            float flat = Mathf.Clamp01(1f - Mathf.Abs((rotation * Vector3.forward).y) / 0.28f);
+            offset.y -= nearGround * flat * stanceDrop;
+            support.Grip = Mathf.MoveTowards(support.Grip, planted ? 1f : 0f, Time.deltaTime / 0.08f);
+            if (support.Grip > 0f)
             {
                 var drift = Vector3.ProjectOnPlane(support.Anchor - position, Vector3.up);
-                offset += Vector3.ClampMagnitude(drift, 0.025f);
+                offset += Vector3.ClampMagnitude(drift, 0.025f) * support.Grip;
             }
             animator.SetIKPositionWeight(foot, Mathf.Clamp01(offset.magnitude / 0.012f));
             animator.SetIKPosition(foot, position + offset);
+            // Keep ankle rotation continuous when position IK bends the knee during toe-off.
+            var local = Quaternion.Inverse(actor.rotation) * rotation;
+            if (wasTracking)
+                local = Quaternion.RotateTowards(support.LastRotation, local, 420f * Time.deltaTime);
+            support.LastRotation = local;
+            float weight = Mathf.Clamp01((0.05f - height) / 0.04f);
+            animator.SetIKRotationWeight(foot, weight);
+            animator.SetIKRotation(foot, actor.rotation * local);
         }
 
         private void Correct(AvatarIKGoal foot, Support support, Vector3 position, Quaternion rotation,

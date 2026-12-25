@@ -16,6 +16,16 @@ namespace PersonalAI.Character
             return !NavMesh.Raycast(from, to, out _, NavMesh.AllAreas);
         }
 
+        public static Vector3 SteerFromEdge(Vector3 position, Vector3 heading, Vector3 forward, float maxDegrees)
+        {
+            if (Clear(position, position + heading * 0.18f) ||
+                !NavMesh.FindClosestEdge(position, out var edge, NavMesh.AllAreas)) return heading;
+            var inward = Vector3.ProjectOnPlane(position - edge.position, Vector3.up).normalized;
+            if (inward.sqrMagnitude < 0.01f) inward = edge.normal;
+            var safe = Vector3.ProjectOnPlane(heading, inward) + inward * 0.18f;
+            return Vector3.RotateTowards(forward, safe.normalized, maxDegrees * Mathf.Deg2Rad, 0f);
+        }
+
         public static bool TryAdvance(Vector3 position, Vector3 heading, float distance, out Vector3 next)
         {
             next = position + heading * distance;

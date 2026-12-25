@@ -17,7 +17,7 @@ namespace PersonalAI.Character
         private readonly Quaternion[] initial = new Quaternion[8];
         private readonly Quaternion[] applied = new Quaternion[8];
 
-        private void Awake()
+        private void OnEnable()
         {
             animator = GetComponent<Animator>();
             actor = GetComponentInParent<CharacterMotor>().transform;
@@ -53,11 +53,15 @@ namespace PersonalAI.Character
                     fingers[i].localRotation = initial[i];
         }
 
+        private void OnAnimatorIK(int layerIndex)
+        {
+            // Resolve the pelvis before the legs are solved, so the final pose cannot move planted feet.
+            float hipExcess = Mathf.Min(0f, Tilt(hips) + 6f);
+            animator.bodyRotation = Quaternion.AngleAxis(hipExcess * WalkingBlend * 0.3f, actor.forward) * animator.bodyRotation;
+        }
+
         private void LateUpdate()
         {
-            // Reduce only the excess on the loaded side of Casual, preserving weight transfer.
-            float hipExcess = Mathf.Min(0f, Tilt(hips) + 6f);
-            hips.rotation = Quaternion.AngleAxis(hipExcess * WalkingBlend * 0.3f, actor.forward) * hips.rotation;
             float spineExcess = Mathf.Min(0f, Tilt(spine) + 5f);
             spine.rotation = Quaternion.AngleAxis(spineExcess * WalkingBlend * 0.25f, actor.forward) * spine.rotation;
             float tilt = Tilt(head);

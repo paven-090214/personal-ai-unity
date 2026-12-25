@@ -105,14 +105,19 @@ namespace PersonalAI.Diagnostics
                 contact = true;
             }
             comparison.Select(2);
+            CreatePreview();
+            SetView(3);
+            Restart();
+        }
+
+        private void CreatePreview()
+        {
             hair = new HairPreview(vrm, improved);
             var floor = start.position;
             if (loopController && GameObject.Find("floor_low") is GameObject floorObject &&
                 floorObject.TryGetComponent<Renderer>(out var floorRenderer))
                 floor.y = floorRenderer.bounds.max.y;
             grid = new MotionGrid(floor, loopController);
-            SetView(3);
-            Restart();
         }
 
         private void Restart()
@@ -163,6 +168,12 @@ namespace PersonalAI.Diagnostics
 
         private void Update()
         {
+            if (hair == null)
+            {
+                CreatePreview();
+                SetView(view);
+                Restart();
+            }
             float speed = paused ? 0f : initialTimeScale * (slow ? 0.5f : 1f);
             if (Time.timeScale != speed) Time.timeScale = speed;
             vrm.UpdateType = paused ? Vrm10Instance.UpdateTypes.None : Vrm10Instance.UpdateTypes.LateUpdate;
@@ -182,8 +193,12 @@ namespace PersonalAI.Diagnostics
                 Restart();
             }
             if (paused || finished) return;
+            if (turn && StepTurning && phase == Phase.Settling && !turn.enabled) stride.enabled = contact;
             if (posture)
-                posture.WalkingBlend = source == 2 && action == 1 && phase == Phase.Moving ? 1f : 0f;
+            {
+                float blend = source == 2 && action == 1 && phase == Phase.Moving ? 1f : 0f;
+                posture.WalkingBlend = Mathf.MoveTowards(posture.WalkingBlend, blend, Time.deltaTime / 0.25f);
+            }
             elapsed += Time.deltaTime;
             if (source >= 2)
             {
@@ -324,7 +339,7 @@ namespace PersonalAI.Diagnostics
                 GUI.matrix = saved;
                 return;
             }
-            GUI.Box(new Rect(12, 12, 570, loopController ? 275 : 236), GUIContent.none);
+            GUI.Box(new Rect(12, 12, 570, StepTurning ? 313 : loopController ? 275 : 236), GUIContent.none);
             var clip = StepTurning && phase == Phase.Moving ? $"제자리 회전 {turnAngle}°" : Clip(phase == Phase.Moving ? action : 0);
             GUI.Label(new Rect(24, 17, 422, 30), Sources[source] + "   /   " + clip, label);
             bool replay = GUI.Button(new Rect(453, 17, 115, 28), "다시 보기", button);
@@ -373,6 +388,12 @@ namespace PersonalAI.Diagnostics
                 }
                 if (Refined && nextAction == 2 && nextSource >= 2)
                 {
+                    if (GUI.Button(new Rect(23, 281, 200, 32), turn.Legacy ? "이전 회전" : "빠른 회전", button))
+                    {
+                        turn.Legacy = !turn.Legacy;
+                        replay = true;
+                    }
+                    GUI.Label(new Rect(230, 281, 250, 32), $"{turn.Steps}걸음", label);
                     int choice = turnAngle == 45 ? 0 : turnAngle == 90 ? 1 : 2;
                     for (int i = 0; i < 3; i++)
                     {
@@ -419,8 +440,14 @@ namespace PersonalAI.Diagnostics
         private void OnDestroy()
         {
             Time.timeScale = initialTimeScale;
-            grid?.Dispose();
             if (font) Destroy(font);
+        }
+
+        private void OnDisable()
+        {
+            grid?.Dispose();
+            grid = null;
+            hair = null;
         }
     }
 }
