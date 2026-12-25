@@ -69,6 +69,25 @@ namespace PersonalAI.Diagnostics
             int leg = Mathf.FloorToInt(elapsed / LegDuration);
             float t = elapsed - leg * LegDuration;
             float step = Mathf.Clamp((t - IdleDuration) / StepDuration, 0f, 2 * Steps);
+            ApplyStep(leg, step);
+        }
+
+        public const float PreviewDuration = Steps * StepDuration;
+        public Vector3 TurnOrigin => Body(1, 0f).position;
+
+        public void Preview(bool turn, float fraction, bool idle)
+        {
+            if (idle)
+            {
+                ApplyStep(0, 0f);
+                return;
+            }
+            ApplyStep(turn ? 1 : 0, Steps * (turn ? fraction : 1f + fraction));
+        }
+
+        private void ApplyStep(int leg, float step)
+        {
+            if (Time.deltaTime <= 0f) return;
             var body = Body(leg, step);
             motor.SetMotion((body.position - transform.position) / Time.deltaTime, body.rotation);
 
