@@ -102,6 +102,8 @@ Git에서 관리하는 `Assets/Scenes/Office.unity`는 구매 에셋 없이 열�
 
 ## 현재 상태
 
+- 케이의 기본 보행 후보는 ACCAD 일상(Casual)이다. `Assets/Private/Scenes/KeiWalk.unity`에서 Play → Game을 열면 두 주기 보행이 시작된다. 방향 전환을 선택하고 45°·90°·180°를 누르면 제자리에서 발을 옮겨 회전한다. 왼쪽 아래 케이 개선안 버튼은 기존 StrideReview 동작과 전환한다. ACCAD 일반(Natural)도 비교할 수 있다.
+- 비교 영상은 `Private/KeiWalkComparison.mp4`에 있다. 머리 물리 켬·끔, 0.5배속, 정면과 측면 격자로 보행과 회전을 확인한다.
 - 보행 연결 비교는 `Assets/Private/Scenes/StrideReview.unity`를 열고 Play → Game에서 진행한다. ACCAD 일상 또는 일반을 선택한 뒤 연속 걷기와 아래쪽의 개선안/기존 방식 버튼으로 두 주기를 비교한다. 10초 이상은 개선안에서만 선택할 수 있다. 정면·측면·후면·45°에 격자가 표시되며 메뉴 숨기기로 화면을 확보할 수 있다.
 - 발 보정은 기본적으로 꺼져 있다. 출발·정지는 Stand에서 걷기나 회전을 거쳐 다시 Stand로 돌아간다. Wait의 손동작은 ACCAD 일반의 단일 대기에서 관찰한다. 로컬 영상은 `Private/StrideComparison.mp4`에 있다.
 - 보행과 머리 물리를 비교하려면 `Assets/Private/Scenes/MotionLab.unity`를 열고 Play 후 Game 탭에서 ACCAD 일상 또는 일반을 선택한다. 격자 고정은 25cm 간격의 바닥과 그림자를 보여 준다. 연속 걷기는 두 주기를 재생한 뒤 대기로 돌아간다. 방향 전환과 대기 → 동작 → 대기를 선택하면 회전 전후를 비교할 수 있다.

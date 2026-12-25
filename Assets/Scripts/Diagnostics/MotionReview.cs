@@ -12,6 +12,7 @@ namespace PersonalAI.Diagnostics
         [SerializeField] private Camera viewCamera;
         [SerializeField] private RuntimeAnimatorController contactController;
         [SerializeField] private RuntimeAnimatorController loopController;
+        [SerializeField] private bool useStepTurn;
 
         private static readonly string[] Sources = { "기존 · IK 끔", "기존 · 전체 IK", "ACCAD · 일상", "ACCAD · 일반" };
         private static readonly string[] Actions = { "대기", "직선 걷기", "방향 전환" };
@@ -49,6 +50,13 @@ namespace PersonalAI.Diagnostics
         private float initialTimeScale;
         private FootContactPreview feet;
         private StrideContact stride;
+        private StepTurn turn;
+        private KeiPosture posture;
+        private HairLimits hairLimits;
+        private int turnAngle = 180;
+        private bool refined = true;
+        private bool Refined => useStepTurn && Enhanced && refined;
+        private bool StepTurning => Refined && action == 2;
         private HairPreview hair;
         private MotionGrid grid;
         private float fixedSize;
@@ -74,6 +82,13 @@ namespace PersonalAI.Diagnostics
             initialTimeScale = Time.timeScale;
             if (contactController) feet = animator.gameObject.AddComponent<FootContactPreview>();
             if (loopController) stride = animator.gameObject.AddComponent<StrideContact>();
+            if (useStepTurn)
+            {
+                posture = animator.gameObject.AddComponent<KeiPosture>();
+                hairLimits = animator.gameObject.AddComponent<HairLimits>();
+                turn = animator.gameObject.AddComponent<StepTurn>();
+                turn.enabled = false;
+            }
             fixedClear = viewCamera.clearFlags;
             fixedBackground = viewCamera.backgroundColor;
             foreach (var renderer in animator.GetComponentsInChildren<Renderer>(true))
@@ -84,6 +99,7 @@ namespace PersonalAI.Diagnostics
         private void Start()
         {
             improved = loopController != null;
+            if (useStepTurn) mode = 2;
             comparison.Select(2);
             hair = new HairPreview(vrm, improved);
             var floor = start.position;
@@ -106,10 +122,16 @@ namespace PersonalAI.Diagnostics
                 feet.enabled = capturedMotion && contact && !Enhanced;
                 feet.StraightWalk = action == 1;
             }
+            if (turn)
+            {
+                turn.enabled = false;
+                posture.enabled = Refined;
+                hairLimits.enabled = Refined;
+            }
             if (stride)
             {
                 stride.enabled = false;
-                stride.enabled = Enhanced && contact;
+                stride.enabled = Enhanced && contact && !StepTurning;
                 stride.StraightWalk = action == 1;
             }
             hair.SetEnabled(hairEnabled);
@@ -117,18 +139,19 @@ namespace PersonalAI.Diagnostics
             motor.SetVelocity(Vector3.zero);
             motor.enabled = !capturedMotion;
             pose.enabled = source == 1;
-            rootMotion.enabled = capturedMotion;
-            animator.applyRootMotion = capturedMotion;
+            rootMotion.enabled = capturedMotion && !StepTurning;
+            animator.applyRootMotion = capturedMotion && !StepTurning;
             animator.runtimeAnimatorController = Enhanced ? loopController :
                 capturedMotion ? (contact && contactController ? contactController : captured) : previous;
             animator.Rebind();
             var origin = !capturedMotion && action == 2 ? comparison.TurnOrigin : start.position;
             transform.SetPositionAndRotation(origin, action == 0 ? start.rotation : Quaternion.identity);
             if (capturedMotion)
-                animator.Play(Clip(mode == 0 ? action : 0), 0, 0f);
+                animator.Play(StepTurning ? "Stand" : Clip(mode == 0 ? action : 0), 0, 0f);
             else
                 comparison.Preview(action == 2, 0f, action == 0);
             animator.Update(0f);
+            if (StepTurning && mode == 0) turn.Begin(turnAngle);
             vrm.Runtime.SpringBone.RestoreInitialTransform();
             elapsed = 0f;
         }
@@ -157,7 +180,8 @@ namespace PersonalAI.Diagnostics
             elapsed += Time.deltaTime;
             if (source >= 2)
             {
-                if (mode != 0) UpdateSequence();
+                if (StepTurning) UpdateTurn();
+                else if (mode != 0) UpdateSequence();
                 else if (action != 0 && animator.GetCurrentAnimatorStateInfo(0).normalizedTime >= 1f)
                     Finish();
                 return;
@@ -167,6 +191,22 @@ namespace PersonalAI.Diagnostics
             float fraction = Mathf.Clamp01(elapsed / duration);
             comparison.Preview(action == 2, action == 0 ? 0f : fraction, action == 0);
             if (action != 0 && elapsed >= duration) Finish();
+        }
+
+        private void UpdateTurn()
+        {
+            if (phase == Phase.Ready && elapsed >= 0.8f)
+            {
+                phase = Phase.Moving;
+                turn.Begin(turnAngle);
+            }
+            else if (phase == Phase.Moving && turn.Complete)
+            {
+                phase = Phase.Settling;
+                elapsed = 0f;
+            }
+            else if (phase == Phase.Settling && repeat && elapsed >= 1.2f)
+                Restart();
         }
 
         private string Clip(int motion)
@@ -278,7 +318,7 @@ namespace PersonalAI.Diagnostics
                 return;
             }
             GUI.Box(new Rect(12, 12, 570, loopController ? 275 : 236), GUIContent.none);
-            var clip = Clip(phase == Phase.Moving ? action : 0);
+            var clip = StepTurning && phase == Phase.Moving ? $"제자리 회전 {turnAngle}°" : Clip(phase == Phase.Moving ? action : 0);
             GUI.Label(new Rect(24, 17, 422, 30), Sources[source] + "   /   " + clip, label);
             bool replay = GUI.Button(new Rect(453, 17, 115, 28), "다시 보기", button);
             int nextSource = Buttons(Sources, source, 49);
@@ -292,8 +332,9 @@ namespace PersonalAI.Diagnostics
             if (nextMode >= 2 && nextAction == 2 && nextAction != action) nextMode = 1;
             if (nextMode >= 2) nextAction = 1;
             bool nextContact = contact;
-            GUI.enabled = active && nextSource >= 2 && feet;
-            if (GUI.Button(new Rect(460, 205, 108, 32), contact ? "발 보정 켬" : "발 보정 끔", button))
+            GUI.enabled = active && nextSource >= 2 && feet && !(Refined && nextAction == 2);
+            string footLabel = Refined && nextAction == 2 ? "회전 접지" : contact ? "발 보정 켬" : "발 보정 끔";
+            if (GUI.Button(new Rect(460, 205, 108, 32), footLabel, button))
                 nextContact = !contact;
             GUI.enabled = active;
             if (GUI.Button(new Rect(23, 205, 103, 32), paused ? "재생" : "일시 정지", button))
@@ -310,12 +351,33 @@ namespace PersonalAI.Diagnostics
             if (loopController)
             {
                 GUI.enabled = active && nextSource >= 2;
-                if (GUI.Button(new Rect(23, 244, 200, 32), improved ? "개선안 사용 중" : "기존 방식 사용 중", button))
+                string profile = useStepTurn ? (refined ? "케이 개선안" : "StrideReview") :
+                    improved ? "개선안 사용 중" : "기존 방식 사용 중";
+                if (GUI.Button(new Rect(23, 244, 200, 32), profile, button))
                 {
-                    improved = !improved;
-                    if (!improved && nextMode == 3) nextMode = 2;
-                    changeProfile = true;
+                    if (useStepTurn) refined = !refined;
+                    else
+                    {
+                        improved = !improved;
+                        if (!improved && nextMode == 3) nextMode = 2;
+                        changeProfile = true;
+                    }
                     replay = true;
+                }
+                if (Refined && nextAction == 2 && nextSource >= 2)
+                {
+                    int choice = turnAngle == 45 ? 0 : turnAngle == 90 ? 1 : 2;
+                    for (int i = 0; i < 3; i++)
+                    {
+                        int angle = i == 0 ? 45 : i == 1 ? 90 : 180;
+                        GUI.backgroundColor = i == choice ? Color.cyan : Color.white;
+                        if (GUI.Button(new Rect(230 + i * 75, 244, 71, 32), angle + "°", button))
+                        {
+                            turnAngle = angle;
+                            replay = true;
+                        }
+                    }
+                    GUI.backgroundColor = Color.white;
                 }
                 GUI.enabled = active;
                 if (GUI.Button(new Rect(460, 244, 108, 32), "메뉴 숨기기", button)) hidePanel = true;
