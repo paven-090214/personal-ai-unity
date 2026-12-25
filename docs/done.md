@@ -24,6 +24,15 @@
 
 미검증: Editor가 유효한 라이선스를 찾지 못해 패키지 설치, 컴파일, 씬 실행 및 재열기를 확인하지 못했다. Unity Hub에서 라이선스 활성화 후 재시험한다.
 
+## 2026-12-25 — Unity 프로젝트 실행 검증
+
+- 라이선스 활성화 후 Unity 6000.1.4f1에서 패키지를 설치하고 컴파일했다. URP 17.1.0과 Visual Studio 연동 패키지 2.0.22를 확인했다. Unity가 생성한 패키지 잠금 파일, Visual Studio 구성과 렌더링 설정 변경을 반영했다.
+- Direct3D 11을 사용하는 Editor 배치 모드에서 Office 씬을 열었다. Play 진입 후 20프레임에서 Main Camera와 Directional Light를 확인하고 편집 모드로 복귀했다. 시험 중 오류 0건, 종료 코드 0이었다.
+- 첫 재열기 시도에서 배치 모드와 호환되지 않는 `-openfile` 옵션 때문에 Editor가 종료됐다. 해당 옵션을 제거하고 새 프로세스에서 프로젝트를 다시 열었다. Unity 씬 API로 Office를 열어 루트 오브젝트 3개, 카메라, 조명을 확인했다.
+- 임시 검증 스크립트를 제거한 뒤 다시 컴파일해 정상 종료를 확인했다. 로그는 로컬 `Logs/Compile.log`, `Logs/PlayTest.log`, `Logs/SceneReopen.log`, `Logs/FinalCompile.log`에 있다.
+
+남은 작업은 모델 구매 조건과 원본 파일 확인, 모델 호환성에 따른 Unity 버전 및 렌더 파이프라인 재검토다.
+
 ## 이후 기록 형식
 
 ```markdown
