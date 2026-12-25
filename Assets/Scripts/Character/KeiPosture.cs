@@ -8,6 +8,9 @@ namespace PersonalAI.Character
         private Animator animator;
         private StepTurn turn;
         private Transform actor, head;
+        private Transform hips, spine;
+        public bool RelaxHands { get; set; } = true;
+        public float WalkingBlend { get; set; }
         private Transform leftArm, rightArm;
         private readonly Transform[] fingers = new Transform[8];
         private readonly Vector3[] axes = new Vector3[8];
@@ -19,6 +22,8 @@ namespace PersonalAI.Character
             animator = GetComponent<Animator>();
             actor = GetComponentInParent<CharacterMotor>().transform;
             head = animator.GetBoneTransform(HumanBodyBones.Head);
+            hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            spine = animator.GetBoneTransform(HumanBodyBones.Spine);
             leftArm = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
             rightArm = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
             var bones = new[]
@@ -44,13 +49,18 @@ namespace PersonalAI.Character
         private void OnDisable()
         {
             for (int i = 0; i < fingers.Length; i++)
-                if (fingers[i]) fingers[i].localRotation = initial[i];
+                if (fingers[i] && Quaternion.Angle(fingers[i].localRotation, applied[i]) < 0.01f)
+                    fingers[i].localRotation = initial[i];
         }
 
         private void LateUpdate()
         {
-            // Only soften the excess lateral tilt. Keep the motion of the torso and hips.
-            float tilt = Mathf.Asin(Mathf.Clamp(Vector3.Dot(head.up, actor.right), -1f, 1f)) * Mathf.Rad2Deg;
+            // Reduce only the excess on the loaded side of Casual, preserving weight transfer.
+            float hipExcess = Mathf.Min(0f, Tilt(hips) + 6f);
+            hips.rotation = Quaternion.AngleAxis(hipExcess * WalkingBlend * 0.3f, actor.forward) * hips.rotation;
+            float spineExcess = Mathf.Min(0f, Tilt(spine) + 5f);
+            spine.rotation = Quaternion.AngleAxis(spineExcess * WalkingBlend * 0.25f, actor.forward) * spine.rotation;
+            float tilt = Tilt(head);
             float excess = tilt - Mathf.Clamp(tilt, -4f, 4f);
             head.rotation = Quaternion.AngleAxis(excess * 0.55f, actor.forward) * head.rotation;
             if (!turn) turn = GetComponent<StepTurn>();
@@ -65,12 +75,22 @@ namespace PersonalAI.Character
                 var bone = fingers[i];
                 if (Quaternion.Angle(bone.localRotation, applied[i]) > 0.01f)
                     initial[i] = bone.localRotation;
+                if (!RelaxHands)
+                {
+                    bone.localRotation = applied[i] = initial[i];
+                    continue;
+                }
                 var arm = i < 4 ? leftArm : rightArm;
                 float swing = Vector3.Dot(arm.GetChild(0).position - arm.position, actor.forward);
                 float curl = 2f + 1.5f * (i % 4) + Mathf.Clamp(swing * 20f, -2f, 2f);
                 applied[i] = initial[i] * Quaternion.AngleAxis(curl, axes[i]);
                 bone.localRotation = applied[i];
             }
+        }
+
+        private float Tilt(Transform bone)
+        {
+            return Mathf.Asin(Mathf.Clamp(Vector3.Dot(bone.up, actor.right), -1f, 1f)) * Mathf.Rad2Deg;
         }
     }
 }

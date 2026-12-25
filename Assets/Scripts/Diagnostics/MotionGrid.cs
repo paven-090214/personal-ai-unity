@@ -10,14 +10,14 @@ namespace PersonalAI.Diagnostics
         private readonly Material material;
         private readonly Texture2D texture;
 
-        public MotionGrid(Vector3 origin, bool extended)
+        public MotionGrid(Vector3 origin, bool extended, bool collision = true)
         {
             floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
             floor.name = "Motion grid";
             floor.layer = 30;
             floor.transform.position = origin;
             if (extended) floor.transform.localScale = new Vector3(3f, 1f, 3f);
-            else Object.Destroy(floor.GetComponent<Collider>());
+            if (!extended || !collision) Object.Destroy(floor.GetComponent<Collider>());
             var renderer = floor.GetComponent<Renderer>();
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = true;

@@ -30,7 +30,7 @@ namespace PersonalAI.Character
                 for (int i = 0; i < chain.Joints.Count; i++)
                 {
                     var bone = chain.Joints[i].transform;
-                    float limit = chain.Name == "hair_front" ? 8f : i == 0 ? 13f : 9f;
+                    float limit = chain.Name == "hair_front" ? 8f : i == 0 ? 13f : 12f;
                     bone.localRotation = Quaternion.RotateTowards(rest[bone], bone.localRotation, limit);
                 }
             }

@@ -6,19 +6,20 @@ namespace PersonalAI.Character
     public sealed class RootMotionPreview : MonoBehaviour
     {
         private Animator animator;
-        private Transform actor;
+        private CharacterMotor motor;
 
         private void Awake()
         {
             animator = GetComponent<Animator>();
-            actor = GetComponentInParent<CharacterMotor>().transform;
+            motor = GetComponentInParent<CharacterMotor>();
         }
 
         private void OnAnimatorMove()
         {
             if (!enabled || !animator.applyRootMotion) return;
-            actor.position += Vector3.ProjectOnPlane(animator.deltaPosition, Vector3.up);
-            actor.rotation *= animator.deltaRotation;
+            var actor = motor.transform;
+            motor.ApplyPose(actor.position + Vector3.ProjectOnPlane(animator.deltaPosition, Vector3.up),
+                actor.rotation * animator.deltaRotation);
         }
     }
 }

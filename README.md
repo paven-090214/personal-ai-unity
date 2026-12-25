@@ -102,7 +102,8 @@ Git에서 관리하는 `Assets/Scenes/Office.unity`는 구매 에셋 없이 열�
 
 ## 현재 상태
 
-- 케이의 기본 보행 후보는 ACCAD 일상(Casual)이다. `Assets/Private/Scenes/KeiWalk.unity`에서 Play → Game을 열면 두 주기 보행이 시작된다. 방향 전환을 선택하고 45°·90°·180°를 누르면 제자리에서 발을 옮겨 회전한다. 왼쪽 아래 케이 개선안 버튼은 기존 StrideReview 동작과 전환한다. ACCAD 일반(Natural)도 비교할 수 있다.
+- 기본 보행은 ACCAD 일상(Casual)이다. `Assets/Private/Scenes/OfficeWalk.unity`에서 Play → Game을 열면 케이가 사무실 가구를 피해 소파 뒤로 걸어간다. Fixed에서 바닥을 클릭하거나 소파 뒤·책상 옆·출발점을 선택하면 이동 중에도 목적지가 바뀐다. 취소로 멈추고, 정지 상태에서 좌·우 90°로 제자리 회전을 시험한다. 정면·측면에서는 격자 위에서 발 접촉을 관찰한다.
+- `Assets/Private/Scenes/KeiWalk.unity`에서 Play → Game을 열면 두 주기 보행이 시작된다. 방향 전환을 선택하고 45°·90°·180°를 누르면 제자리에서 발을 옮겨 회전한다. 왼쪽 아래 케이 개선안 버튼은 기존 StrideReview 동작과 전환한다. ACCAD 일반(Natural)도 비교할 수 있다.
 - 비교 영상은 `Private/KeiWalkComparison.mp4`에 있다. 머리 물리 켬·끔, 0.5배속, 정면과 측면 격자로 보행과 회전을 확인한다.
 - 보행 연결 비교는 `Assets/Private/Scenes/StrideReview.unity`를 열고 Play → Game에서 진행한다. ACCAD 일상 또는 일반을 선택한 뒤 연속 걷기와 아래쪽의 개선안/기존 방식 버튼으로 두 주기를 비교한다. 10초 이상은 개선안에서만 선택할 수 있다. 정면·측면·후면·45°에 격자가 표시되며 메뉴 숨기기로 화면을 확보할 수 있다.
 - 발 보정은 기본적으로 꺼져 있다. 출발·정지는 Stand에서 걷기나 회전을 거쳐 다시 Stand로 돌아간다. Wait의 손동작은 ACCAD 일반의 단일 대기에서 관찰한다. 로컬 영상은 `Private/StrideComparison.mp4`에 있다.
@@ -112,6 +113,6 @@ Git에서 관리하는 `Assets/Scenes/Office.unity`는 구매 에셋 없이 열�
 - 기존 IK 끔과 전체 IK는 같은 원본을 사용한다. ACCAD 일상은 Stand와 Casual, 일반은 Wait와 Natural을 사용한다. 두 후보의 회전은 같은 Turn이다. [ACCAD / The Ohio State University의 Open Motion Project](https://accad.osu.edu/research/motion-lab/mocap-system-and-data) Female 1 자료를 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)에 따라 발췌하고 FBX로 변환했다. 변환 내역은 로컬 `Assets/Animations/ACCAD/NOTICE.txt`에 있다.
 - 동작 비교는 Unity에서 `Assets/Private/Scenes/GaitComparison.unity`를 열고 Play를 누른 뒤 Game 뷰에서 숫자 키를 사용한다. `1`은 기존 동작, `2`는 차분한 보행(기본값), `3`은 팔 움직임을 줄인 단정한 보행이다. 전환할 때마다 시작 지점으로 돌아간다.
 - 자동 왕복 관찰은 Unity의 Project 창에서 `Assets/Private/Scenes/FixedWalkDemo.unity`를 열고 Play를 누른다. 케이가 2초 대기한 뒤 1.7m를 걷고, 다시 2초 대기한 뒤 돌아온다. 수동 조작은 같은 폴더의 `Office.unity`에서 시험한다.
-- 1단계 진행 중. `C:\AI-Unity`에 프로젝트와 기본 씬을 구성했다.
+- 2단계 진행 중. 사무실 검증 씬에서 경로 탐색, 곡선 보행과 목적지 변경을 시험한다. 머리카락과 의상 개선은 병행한다.
 - Unity 6000.1.4f1에서 패키지 설치, 컴파일, Office 씬 Play 및 재열기를 검증했다.
 - 비공개 씬에 Fixed 카메라와 Humanoid Idle/Walking을 적용했다. 검증용 프로젝트에서 실제 Play 전환과 이동을 확인했다. [검증 결과](docs/done.md)와 [남은 작업](docs/todo.md)을 참고한다.

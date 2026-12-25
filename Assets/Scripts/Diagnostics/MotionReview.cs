@@ -99,7 +99,11 @@ namespace PersonalAI.Diagnostics
         private void Start()
         {
             improved = loopController != null;
-            if (useStepTurn) mode = 2;
+            if (useStepTurn)
+            {
+                mode = 2;
+                contact = true;
+            }
             comparison.Select(2);
             hair = new HairPreview(vrm, improved);
             var floor = start.position;
@@ -133,6 +137,7 @@ namespace PersonalAI.Diagnostics
                 stride.enabled = false;
                 stride.enabled = Enhanced && contact && !StepTurning;
                 stride.StraightWalk = action == 1;
+                stride.CorrectSoles = Refined && source == 2 && action == 1;
             }
             hair.SetEnabled(hairEnabled);
             animator.speed = 1f;
@@ -177,6 +182,8 @@ namespace PersonalAI.Diagnostics
                 Restart();
             }
             if (paused || finished) return;
+            if (posture)
+                posture.WalkingBlend = source == 2 && action == 1 && phase == Phase.Moving ? 1f : 0f;
             elapsed += Time.deltaTime;
             if (source >= 2)
             {
