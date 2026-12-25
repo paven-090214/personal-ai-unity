@@ -33,6 +33,17 @@
 
 남은 작업은 모델 구매 조건과 원본 파일 확인, 모델 호환성에 따른 Unity 버전 및 렌더 파이프라인 재검토다.
 
+## 2026-12-25 — 구매 모델 확인 및 Unity 가져오기
+
+- 원본 `kei_v1.0.zip`과 `office_v1.2.zip`은 프로젝트 루트에 보존했다. 두 ZIP의 무결성과 작업 복사본의 원본 일치 여부를 확인했다.
+- [케이](https://booth.pm/ko/items/8323088)는 小凪 제작 모델이다. 동봉 안내문은 조건부 수정 및 변환을 허용하고 재배포를 금지한다. VRM 메타데이터에는 개인 비영리 이용, 출처 표기 필수, 별도 허가받은 사용자만 아바타 사용 가능으로 표시되어 있다.
+- [사무실 유료판](https://booth.pm/ko/items/5456364)은 Clip Studio 외부 사용과 수정이 허용되며 재배포는 금지된다. 두 상품 모두 외부 서비스에 파일을 올리거나 비공개 저장소에 공유하는 범위는 확인되지 않아 로컬에만 보관한다.
+- 케이 ZIP에는 VRM 1.0, FBX, PMX, 이미지 및 모델용 Unity 패키지가 들어 있다. 모델용 패키지에는 UniVRM 코드가 없어 [UniVRM 0.131.5](https://github.com/vrm-c/UniVRM/releases/tag/v0.131.5)를 별도로 설치했다. 첫 가져오기에서 셰이더를 찾지 못해 설치 완료 후 URP를 명시하고 다시 가져왔다.
+- 케이의 작업 복사본은 `Assets/Private/Kei/kei_v1.0.vrm`이다. MToon10 재질 11개, 유효한 사람형 리그와 뼈 53개를 확인했다. 표정 18개 중 눈 깜빡임, 입 벌리기, 웃음에서 얼굴 형태가 변했다. 기본 자세의 렌더링 범위는 약 1.42 × 1.88 × 0.67m이며 애니메이션 클립은 0개다.
+- 사무실 ZIP에는 고해상도·경량 FBX, Blender 4.2 파일 및 Clip Studio 파일이 있다. `Private/Blender/office_v1.2.blend`에서 Blender 5.3.1로 이미지 10개를 추출했다. `Assets/Private/Office/office_v1.2_low.fbx`의 재질 11개에 URP Lit을 적용하고 투명 유리 외 10개에 색상 이미지를 연결했다. 바닥은 노멀 맵도 사용한다.
+- 임시 씬에서 모델을 각각 렌더링해 `Private/KeiPreview.png` 및 `Private/OfficePreview.png`에 저장했다. 맵의 바닥 높이는 약 -0.12m다. 기존 Office 씬에 배치는 보류했다.
+- Unity 6000.1.4f1과 URP 17.1.0을 유지했다. [Unity 지원 정책](https://unity.com/releases/unity-6/support)에 따라 장기 지원 버전 전환은 별도 검증한다. 임시 검사 코드를 제거하고 최종 컴파일 종료 코드 0을 확인했다. 로컬 로그는 `Logs/AssetCheck2.log`, `Logs/MapBind.log`, `Logs/Preview2.log`, `Logs/AssetFinal.log`에 있다.
+
 ## 이후 기록 형식
 
 ```markdown

@@ -34,6 +34,8 @@ Thumbs.db
 .DS_Store
 
 # Keep licensed assets and Unity-generated sidecars local.
+/kei_v1.0.zip
+/office_v1.2.zip
 /Assets/Private/
 /Assets/Private.meta
 /Private/

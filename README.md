@@ -48,7 +48,7 @@ LLM이 관절이나 좌표를 프레임마다 직접 제어하는 방식은 초�
 - Python, LangChain, Ollama, PostgreSQL/pgvector: 기존 Personal-AI 활용
 - HTTP 또는 WebSocket + JSON: 연결 방식 후보
 
-모델의 실제 구성과 호환성을 확인한 뒤 Unity 버전과 렌더 파이프라인을 재검토한다. 모델 포맷과 통신 라이브러리는 미정이다.
+케이는 VRM 1.0과 UniVRM 0.131.5, 사무실은 경량 FBX와 URP Lit을 사용한다. 통신 라이브러리는 미정이다.
 
 ## 저장소 구성
 
@@ -70,7 +70,7 @@ AI-Unity/
 └── .gitignore
 ```
 
-원본은 프로젝트 밖에 보관한다. Unity에서 사용할 구매 에셋의 작업 복사본은 Git에서 제외한 `Assets/Private/` 아래에 둔다.
+구매한 원본 ZIP은 프로젝트 루트에서 Git 추적을 제외한다. Unity용 작업 복사본은 `Assets/Private/`에, Blender 작업 복사본과 미리보기는 `Private/`에 둔다. 이 폴더들도 Git에서 제외한다.
 
 ## 개발 문서
 
@@ -97,6 +97,6 @@ AI-Unity/
 
 ## 현재 상태
 
-- 0단계 진행 중. `C:\AI-Unity`에 프로젝트와 기본 씬을 구성했다.
+- 1단계 진행 중. `C:\AI-Unity`에 프로젝트와 기본 씬을 구성했다.
 - Unity 6000.1.4f1에서 패키지 설치, 컴파일, Office 씬 Play 및 재열기를 검증했다.
-- 다음 작업은 [모델 구매 조건 및 원본 확인](docs/todo.md#0-2-모델-구매-및-원본-확인)이다.
+- 케이와 사무실을 별도 임시 씬에서 렌더링했다. 다음 작업은 [기본 자세와 애니메이션 검증](docs/todo.md)이다.
