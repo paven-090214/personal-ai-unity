@@ -10,13 +10,14 @@ namespace PersonalAI.Diagnostics
         private readonly Material material;
         private readonly Texture2D texture;
 
-        public MotionGrid(Vector3 origin)
+        public MotionGrid(Vector3 origin, bool extended)
         {
             floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
             floor.name = "Motion grid";
             floor.layer = 30;
             floor.transform.position = origin;
-            Object.Destroy(floor.GetComponent<Collider>());
+            if (extended) floor.transform.localScale = new Vector3(3f, 1f, 3f);
+            else Object.Destroy(floor.GetComponent<Collider>());
             var renderer = floor.GetComponent<Renderer>();
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = true;
@@ -35,13 +36,13 @@ namespace PersonalAI.Diagnostics
             texture.Apply();
             material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
             material.SetTexture("_BaseMap", texture);
-            material.SetTextureScale("_BaseMap", Vector2.one * 40f);
+            material.SetTextureScale("_BaseMap", Vector2.one * (extended ? 120f : 40f));
             material.SetFloat("_Smoothness", 0f);
             renderer.sharedMaterial = material;
-            floor.SetActive(false);
+            renderer.enabled = false;
         }
 
-        public void Show(bool visible) => floor.SetActive(visible);
+        public void Show(bool visible) => floor.GetComponent<Renderer>().enabled = visible;
 
         public void Dispose()
         {

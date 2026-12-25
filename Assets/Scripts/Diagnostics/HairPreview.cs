@@ -9,14 +9,28 @@ namespace PersonalAI.Diagnostics
         private readonly Vrm10InstanceSpringBone.Spring[] chains;
         private bool enabled = true;
 
-        public HairPreview(Vrm10Instance instance)
+        public HairPreview(Vrm10Instance instance, bool tuned)
         {
             vrm = instance;
             chains = vrm.SpringBone.Springs.ToArray();
+            SetProfile(tuned);
+        }
+
+        public void SetProfile(bool tuned)
+        {
             foreach (var chain in chains.Where(IsHair))
             {
-                foreach (var joint in chain.Joints)
-                    joint.m_stiffnessForce = 4f;
+                for (int i = 0; i < chain.Joints.Count; i++)
+                {
+                    var joint = chain.Joints[i];
+                    joint.m_stiffnessForce = !tuned ? 4f : chain.Name switch
+                    {
+                        "hair_front" => 7f,
+                        "hair_sideL" or "hair_sideR" => 4.5f,
+                        _ => i == 0 ? 4.5f : 3.2f
+                    };
+                    joint.m_dragForce = tuned && chain.Name == "hair_front" ? 0.32f : 0.4f;
+                }
             }
             vrm.Runtime.SpringBone.ReconstructSpringBone();
         }

@@ -11,6 +11,7 @@ namespace PersonalAI.Diagnostics
         [SerializeField] private RuntimeAnimatorController captured;
         [SerializeField] private Camera viewCamera;
         [SerializeField] private RuntimeAnimatorController contactController;
+        [SerializeField] private RuntimeAnimatorController loopController;
 
         private static readonly string[] Sources = { "기존 · IK 끔", "기존 · 전체 IK", "ACCAD · 일상", "ACCAD · 일반" };
         private static readonly string[] Actions = { "대기", "직선 걷기", "방향 전환" };
@@ -34,15 +35,20 @@ namespace PersonalAI.Diagnostics
         private int fixedMask;
         private CameraClearFlags fixedClear;
         private Color fixedBackground;
-        private static readonly string[] Modes = { "단일 클립", "대기 → 동작 → 대기", "연속 걷기" };
+        private static readonly string[] Modes = { "단일 클립", "출발·정지", "연속 걷기", "10초 이상" };
+        private static readonly string[] OriginalModes = { "단일 클립", "대기 → 동작 → 대기", "연속 걷기" };
         private enum Phase { Ready, Moving, Settling }
         private Phase phase;
         private int mode, cycles;
         private bool repeat, paused, slow, contact, hairEnabled = true;
         private bool updateHair;
+        private bool improved, hidePanel;
+        private bool changeProfile;
+        private bool Enhanced => improved && source >= 2;
         private bool finished;
         private float initialTimeScale;
         private FootContactPreview feet;
+        private StrideContact stride;
         private HairPreview hair;
         private MotionGrid grid;
         private float fixedSize;
@@ -67,6 +73,7 @@ namespace PersonalAI.Diagnostics
             fixedSize = viewCamera.orthographicSize;
             initialTimeScale = Time.timeScale;
             if (contactController) feet = animator.gameObject.AddComponent<FootContactPreview>();
+            if (loopController) stride = animator.gameObject.AddComponent<StrideContact>();
             fixedClear = viewCamera.clearFlags;
             fixedBackground = viewCamera.backgroundColor;
             foreach (var renderer in animator.GetComponentsInChildren<Renderer>(true))
@@ -76,9 +83,14 @@ namespace PersonalAI.Diagnostics
 
         private void Start()
         {
+            improved = loopController != null;
             comparison.Select(2);
-            hair = new HairPreview(vrm);
-            grid = new MotionGrid(start.position);
+            hair = new HairPreview(vrm, improved);
+            var floor = start.position;
+            if (loopController && GameObject.Find("floor_low") is GameObject floorObject &&
+                floorObject.TryGetComponent<Renderer>(out var floorRenderer))
+                floor.y = floorRenderer.bounds.max.y;
+            grid = new MotionGrid(floor, loopController);
             SetView(3);
             Restart();
         }
@@ -91,8 +103,14 @@ namespace PersonalAI.Diagnostics
             cycles = 0;
             if (feet)
             {
-                feet.enabled = capturedMotion && contact;
+                feet.enabled = capturedMotion && contact && !Enhanced;
                 feet.StraightWalk = action == 1;
+            }
+            if (stride)
+            {
+                stride.enabled = false;
+                stride.enabled = Enhanced && contact;
+                stride.StraightWalk = action == 1;
             }
             hair.SetEnabled(hairEnabled);
             animator.speed = 1f;
@@ -101,12 +119,13 @@ namespace PersonalAI.Diagnostics
             pose.enabled = source == 1;
             rootMotion.enabled = capturedMotion;
             animator.applyRootMotion = capturedMotion;
-            animator.runtimeAnimatorController = capturedMotion ? (contact && contactController ? contactController : captured) : previous;
+            animator.runtimeAnimatorController = Enhanced ? loopController :
+                capturedMotion ? (contact && contactController ? contactController : captured) : previous;
             animator.Rebind();
             var origin = !capturedMotion && action == 2 ? comparison.TurnOrigin : start.position;
             transform.SetPositionAndRotation(origin, action == 0 ? start.rotation : Quaternion.identity);
             if (capturedMotion)
-                animator.Play(Clips[source, mode == 0 ? action : 0], 0, 0f);
+                animator.Play(Clip(mode == 0 ? action : 0), 0, 0f);
             else
                 comparison.Preview(action == 2, 0f, action == 0);
             animator.Update(0f);
@@ -119,6 +138,11 @@ namespace PersonalAI.Diagnostics
             float speed = paused ? 0f : initialTimeScale * (slow ? 0.5f : 1f);
             if (Time.timeScale != speed) Time.timeScale = speed;
             vrm.UpdateType = paused ? Vrm10Instance.UpdateTypes.None : Vrm10Instance.UpdateTypes.LateUpdate;
+            if (changeProfile)
+            {
+                hair.SetProfile(improved);
+                changeProfile = false;
+            }
             if (updateHair)
             {
                 hair.SetEnabled(hairEnabled);
@@ -145,6 +169,11 @@ namespace PersonalAI.Diagnostics
             if (action != 0 && elapsed >= duration) Finish();
         }
 
+        private string Clip(int motion)
+        {
+            return Enhanced && motion == 0 && mode != 0 ? "Stand" : Clips[source, motion];
+        }
+
         private void UpdateSequence()
         {
             if (animator.IsInTransition(0)) return;
@@ -152,24 +181,32 @@ namespace PersonalAI.Diagnostics
             if (phase == Phase.Ready && elapsed >= 0.8f)
             {
                 phase = Phase.Moving;
-                animator.CrossFadeInFixedTime(Clips[source, action], 0.24f, 0, 0f);
+                animator.CrossFadeInFixedTime(Clip(action), 0.24f, 0, 0f);
             }
-            else if (phase == Phase.Moving && state.normalizedTime >= (action == 2 ? 1f : 0.84f))
+            else if (phase == Phase.Moving && state.normalizedTime >= ExitTime())
             {
                 cycles++;
-                if (mode == 2 && cycles < 2)
+                if (!Enhanced && mode == 2 && cycles < 2)
                 {
                     animator.CrossFadeInFixedTime(Clips[source, action], 0.18f, 0, 0f);
                     return;
                 }
                 phase = Phase.Settling;
                 elapsed = 0f;
-                animator.CrossFadeInFixedTime(Clips[source, 0], 0.30f, 0, 0f);
+                animator.CrossFadeInFixedTime(Clip(0), 0.30f, 0, 0f);
             }
             else if (phase == Phase.Settling && repeat && elapsed >= 1.2f)
             {
                 Restart();
             }
+        }
+
+        private float ExitTime()
+        {
+            if (action == 2) return 1f;
+            if (!Enhanced) return 0.84f;
+            if (mode == 3) return 9.2f;
+            return mode == 2 ? 1.84f : 0.84f;
         }
 
         private void Finish()
@@ -189,13 +226,15 @@ namespace PersonalAI.Diagnostics
             if (view == 0) return;
             if (view == 5)
             {
-                viewCamera.orthographicSize = Mathf.Max(1.55f, 2.15f / viewCamera.aspect);
+                viewCamera.orthographicSize = mode == 3 ? Mathf.Max(2.1f, 7.2f / viewCamera.aspect)
+                    : Mathf.Max(1.55f, 2.15f / viewCamera.aspect);
                 return;
             }
             float angle = view switch { 1 => 0f, 2 => -90f, 3 => -45f, _ => 180f };
             var center = transform.position + Vector3.up * 0.89f;
             var offset = Quaternion.Euler(0f, angle, 0f) * Vector3.forward * 2.9f;
             if (action == 0) offset = start.rotation * offset;
+            if (loopController) offset.y = 0.38f;
             viewCamera.transform.position = center + offset;
             viewCamera.transform.LookAt(center);
         }
@@ -203,15 +242,15 @@ namespace PersonalAI.Diagnostics
         private void SetView(int next)
         {
             view = next;
-            grid.Show(view == 5);
+            grid.Show(view == 5 || (loopController && view != 0));
             viewCamera.orthographic = view != 0;
             viewCamera.orthographicSize = view == 0 ? fixedSize : view == 5 ? 1.55f : 1.08f;
-            viewCamera.cullingMask = view == 0 ? fixedMask : view == 5 ? (1 << 31) | (1 << 30) : 1 << 31;
+            viewCamera.cullingMask = view == 0 ? fixedMask : view == 5 || loopController ? (1 << 31) | (1 << 30) : 1 << 31;
             viewCamera.clearFlags = view == 0 ? fixedClear : CameraClearFlags.SolidColor;
             viewCamera.backgroundColor = view == 0 ? fixedBackground : new Color(0.23f, 0.27f, 0.34f);
             if (view == 5)
             {
-                var center = start.position + new Vector3(0f, 0.82f, 1.15f);
+                var center = start.position + new Vector3(0f, 0.82f, mode == 3 ? 6.3f : 1.15f);
                 viewCamera.transform.position = center + new Vector3(-4f, 0.8f, 0f);
                 viewCamera.transform.LookAt(center);
             }
@@ -232,8 +271,14 @@ namespace PersonalAI.Diagnostics
             float scale = Mathf.Clamp(Screen.width / 720f, 0.55f, 1f);
             Matrix4x4 saved = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
-            GUI.Box(new Rect(12, 12, 570, 236), GUIContent.none);
-            var clip = Clips[source, phase == Phase.Moving ? action : 0];
+            if (hidePanel)
+            {
+                if (GUI.Button(new Rect(12, 12, 105, 32), "메뉴 표시", button)) hidePanel = false;
+                GUI.matrix = saved;
+                return;
+            }
+            GUI.Box(new Rect(12, 12, 570, loopController ? 275 : 236), GUIContent.none);
+            var clip = Clip(phase == Phase.Moving ? action : 0);
             GUI.Label(new Rect(24, 17, 422, 30), Sources[source] + "   /   " + clip, label);
             bool replay = GUI.Button(new Rect(453, 17, 115, 28), "다시 보기", button);
             int nextSource = Buttons(Sources, source, 49);
@@ -241,11 +286,11 @@ namespace PersonalAI.Diagnostics
             int nextView = Buttons(Views, view, 127);
             bool active = GUI.enabled;
             GUI.enabled = active && nextSource >= 2 && nextAction != 0;
-            int nextMode = Buttons(Modes, mode, 166);
+            int nextMode = Buttons(Enhanced ? Modes : OriginalModes, mode, 166);
             GUI.enabled = active;
             if (nextSource < 2 || nextAction == 0) nextMode = 0;
-            if (nextMode == 2 && nextAction == 2 && nextAction != action) nextMode = 1;
-            if (nextMode == 2) nextAction = 1;
+            if (nextMode >= 2 && nextAction == 2 && nextAction != action) nextMode = 1;
+            if (nextMode >= 2) nextAction = 1;
             bool nextContact = contact;
             GUI.enabled = active && nextSource >= 2 && feet;
             if (GUI.Button(new Rect(460, 205, 108, 32), contact ? "발 보정 켬" : "발 보정 끔", button))
@@ -262,6 +307,19 @@ namespace PersonalAI.Diagnostics
                 hairEnabled = !hairEnabled;
                 updateHair = true;
             }
+            if (loopController)
+            {
+                GUI.enabled = active && nextSource >= 2;
+                if (GUI.Button(new Rect(23, 244, 200, 32), improved ? "개선안 사용 중" : "기존 방식 사용 중", button))
+                {
+                    improved = !improved;
+                    if (!improved && nextMode == 3) nextMode = 2;
+                    changeProfile = true;
+                    replay = true;
+                }
+                GUI.enabled = active;
+                if (GUI.Button(new Rect(460, 244, 108, 32), "메뉴 숨기기", button)) hidePanel = true;
+            }
             if (replay || nextSource != source || nextAction != action || mode != nextMode || contact != nextContact)
             {
                 mode = nextMode;
@@ -271,7 +329,7 @@ namespace PersonalAI.Diagnostics
                 action = nextAction;
                 restartRequested = true;
             }
-            if (nextView != view) SetView(nextView);
+            if (nextView != view || (restartRequested && view == 5)) SetView(nextView);
             GUI.matrix = saved;
         }
 

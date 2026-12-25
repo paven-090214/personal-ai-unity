@@ -102,6 +102,8 @@ Git에서 관리하는 `Assets/Scenes/Office.unity`는 구매 에셋 없이 열�
 
 ## 현재 상태
 
+- 보행 연결 비교는 `Assets/Private/Scenes/StrideReview.unity`를 열고 Play → Game에서 진행한다. ACCAD 일상 또는 일반을 선택한 뒤 연속 걷기와 아래쪽의 개선안/기존 방식 버튼으로 두 주기를 비교한다. 10초 이상은 개선안에서만 선택할 수 있다. 정면·측면·후면·45°에 격자가 표시되며 메뉴 숨기기로 화면을 확보할 수 있다.
+- 발 보정은 기본적으로 꺼져 있다. 출발·정지는 Stand에서 걷기나 회전을 거쳐 다시 Stand로 돌아간다. Wait의 손동작은 ACCAD 일반의 단일 대기에서 관찰한다. 로컬 영상은 `Private/StrideComparison.mp4`에 있다.
 - 보행과 머리 물리를 비교하려면 `Assets/Private/Scenes/MotionLab.unity`를 열고 Play 후 Game 탭에서 ACCAD 일상 또는 일반을 선택한다. 격자 고정은 25cm 간격의 바닥과 그림자를 보여 준다. 연속 걷기는 두 주기를 재생한 뒤 대기로 돌아간다. 방향 전환과 대기 → 동작 → 대기를 선택하면 회전 전후를 비교할 수 있다.
 - 아래 버튼으로 일시 정지, 0.5배속, 반복, 머리 물리와 발 보정을 전환한다. 발 보정은 기본적으로 꺼져 있고 머리 물리를 꺼도 옷자락은 움직인다. 반복은 시작 위치에서 다시 재생한다. 로컬 비교 영상은 `Private/MotionLabComparison.mp4`에 있다.
 - 케이의 동작 비교는 Unity에서 `Assets/Private/Scenes/MotionReview.unity`를 열고 Play를 누른 뒤 Game 뷰에서 마우스로 조작한다. 기본값은 ACCAD 일상 보행과 45° 시점이다. 상단에서 동작 원본을, 가운데에서 대기·직선 걷기·방향 전환을 고른다. 맨 아래에서 Fixed·정면·측면·45°를 전환한다. 대기는 반복되고 걷기와 회전은 한 번 재생된다. 다시 보기를 누르면 처음부터 재생한다.
