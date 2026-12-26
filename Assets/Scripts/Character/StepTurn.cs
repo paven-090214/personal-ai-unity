@@ -41,7 +41,7 @@ namespace PersonalAI.Character
             heading = actor.rotation;
             float angle = Mathf.Abs(degrees);
             steps = Legacy ? Mathf.Max(2, Mathf.CeilToInt(angle / 45f) * 2)
-                : Mathf.Max(2, Mathf.CeilToInt(angle / 45f));
+                : Mathf.Max(2, Mathf.CeilToInt(angle / 30f));
             stepTime = Legacy ? 0.31f : Mathf.Clamp(0.15f + angle / (steps * 275f), 0.21f, 0.34f);
             degreesPerStep = degrees / steps;
             elapsed = 0f;

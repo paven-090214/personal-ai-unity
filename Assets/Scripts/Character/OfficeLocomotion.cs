@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace PersonalAI.Character
@@ -18,10 +19,14 @@ namespace PersonalAI.Character
         private StepTurn turn;
         private StrideContact contact;
         private KeiPosture posture;
+        private AnimatorOverrideController calibrated;
+        private Vector3 modelOrigin;
+        // The walk was calibrated on the grid with the model 10 mm above the office floor.
+        private const float WalkModelOffset = 0.01f;
         private float pace;
         private float stopDistance;
         private float stopElapsed;
-        private float stopSpeed;
+        private const float ArrivalTolerance = 0.035f;
         private const float StopDuration = 0.30f;
         private bool walking;
         private bool alignOnly;
@@ -37,7 +42,11 @@ namespace PersonalAI.Character
         public int CommandId { get; private set; }
         public int LastCommandId { get; private set; }
         public MoveState LastResult { get; private set; }
+        public string BlockReason { get; private set; }
+        public IReadOnlyList<Vector3> Path => route.Points;
+        public int NextPoint => route.Next;
         public bool Legacy { get; set; }
+        public bool Calibrated => calibrated != null;
         public bool Active => State == MoveState.Starting || State == MoveState.Moving ||
             State == MoveState.Turning || State == MoveState.Stopping;
 
@@ -50,9 +59,10 @@ namespace PersonalAI.Character
             contact = GetComponent<StrideContact>();
             posture = GetComponent<KeiPosture>();
             turn.enabled = false;
-            contact.CorrectSoles = true;
-            contact.StraightWalk = true;
-            animator.runtimeAnimatorController = controller;
+            calibrated = StrideContact.CalibratedWalk(controller);
+            animator.runtimeAnimatorController = calibrated ? calibrated : controller;
+            contact.enabled = false;
+            modelOrigin = transform.localPosition;
             animator.applyRootMotion = true;
             Target = Position;
         }
@@ -80,6 +90,21 @@ namespace PersonalAI.Character
             return true;
         }
 
+        internal void ResetPreview(Pose start)
+        {
+            if (Active) return;
+            motor.ApplyPose(start.position, start.rotation);
+            Target = start.position;
+            Failure = BlockReason = null;
+            State = MoveState.Idle;
+            Speed = 0f;
+            animator.speed = 1f;
+            contact.enabled = false;
+            animator.Play("Stand", 0, 0f);
+            animator.Update(0f);
+            if (posture) posture.WalkingBlend = 0f;
+        }
+
         public bool TurnInPlace(float degrees)
         {
             if (Active) return false;
@@ -95,6 +120,7 @@ namespace PersonalAI.Character
         {
             if (Active) Report(MoveState.Cancelled);
             CommandId++;
+            BlockReason = null;
             stopDistance = 0f;
         }
 
@@ -124,7 +150,6 @@ namespace PersonalAI.Character
             {
                 animator.CrossFadeInFixedTime("Stand", StopDuration);
                 stopElapsed = 0f;
-                stopSpeed = Speed;
                 stopDistance = Legacy ? 0f : remaining;
             }
             else stopDistance = 0f;
@@ -141,11 +166,17 @@ namespace PersonalAI.Character
             State = MoveState.Turning;
         }
 
+        private void Block(string reason)
+        {
+            BlockReason = reason;
+            Fail("Blocked");
+        }
+
         private void PauseForTurn()
         {
             if (pivoted && Vector3.Distance(lastPivot, Position) < 0.05f)
             {
-                Fail("Blocked");
+                Block("RepeatedTurn");
                 return;
             }
             lastPivot = Position;
@@ -157,7 +188,6 @@ namespace PersonalAI.Character
         private void Update()
         {
             if (turn.enabled) return;
-            contact.enabled = true;
             if (State == MoveState.Turning)
             {
                 if (alignOnly) Stop(MoveState.Arrived);
@@ -167,6 +197,11 @@ namespace PersonalAI.Character
             {
                 if (stopDistance <= 0f && !animator.IsInTransition(0) && animator.GetCurrentAnimatorStateInfo(0).IsName("Stand"))
                 {
+                    if (result == MoveState.Arrived && Vector3.Distance(Position, Target) > ArrivalTolerance)
+                    {
+                        Failure = "OutsideTolerance";
+                        result = MoveState.Failed;
+                    }
                     State = result;
                     if (!Active) Report(result);
                 }
@@ -174,7 +209,7 @@ namespace PersonalAI.Character
             }
             if (State != MoveState.Starting) return;
             var direction = route.LookAhead(Position, out float remaining);
-            if (remaining <= 0.035f)
+            if (remaining <= ArrivalTolerance)
             {
                 Stop(MoveState.Arrived);
                 return;
@@ -204,10 +239,10 @@ namespace PersonalAI.Character
                 return;
             }
             var direction = route.LookAhead(Position, out float remaining);
-            float brakingDistance = Legacy ? 0.035f : Mathf.Max(0.035f, Speed * StopDuration * 0.5f);
-            if (remaining <= brakingDistance && Vector3.Distance(Position, Target) <= brakingDistance)
+            float brakingDistance = Legacy ? ArrivalTolerance : Mathf.Max(ArrivalTolerance, Speed * StopDuration * 0.5f);
+            if (remaining <= brakingDistance && WalkRoute.Clear(Position, Target))
             {
-                Stop(MoveState.Arrived, remaining);
+                Stop(MoveState.Arrived, Vector3.Distance(Position, Target));
                 Settle();
                 return;
             }
@@ -229,27 +264,33 @@ namespace PersonalAI.Character
             var rotation = Quaternion.AngleAxis(yaw, Vector3.up) * actor.rotation;
             var heading = rotation * Vector3.forward;
             if (!Legacy) heading = WalkRoute.SteerFromEdge(Position, heading, actor.forward, degreesPerSecond * Time.deltaTime);
-            if (!WalkRoute.TryAdvance(Position, heading, Mathf.Min(distance, remaining), out var next))
+            if (distance <= 0f)
+            {
+                Speed = 0f;
+                return;
+            }
+            if (!WalkRoute.TryAdvance(Position, ref heading, Mathf.Min(distance, remaining), out var next))
             {
                 if (Mathf.Abs(angle) < 10f)
                 {
-                    Fail("Blocked");
+                    Block("Boundary");
                     return;
                 }
                 // A tight corner leaves no room for an arc. Settle before taking a step turn.
                 PauseForTurn();
                 return;
             }
-            Speed = Vector3.Distance(Position, next) / Time.deltaTime;
-            if (!Legacy && Speed > 0f)
+            if (!Legacy)
             {
-                rotation = Quaternion.LookRotation(next - Position);
+                // Subtracting rounded world positions loses the direction of tiny first steps.
+                rotation = Quaternion.LookRotation(heading);
                 if (Quaternion.Angle(actor.rotation, rotation) > degreesPerSecond * Time.deltaTime + 0.1f)
                 {
                     PauseForTurn();
                     return;
                 }
             }
+            Speed = Vector3.Distance(Position, next) / Time.deltaTime;
             motor.ApplyPose(next, rotation);
         }
 
@@ -259,33 +300,42 @@ namespace PersonalAI.Character
             if (stopDistance <= 0f) return;
             stopElapsed = Mathf.Min(StopDuration, stopElapsed + Time.deltaTime);
             float fraction = stopElapsed / StopDuration;
-            float distance = Mathf.Min(stopDistance, stopSpeed * (1f - fraction) * Time.deltaTime);
-            var next = Vector3.MoveTowards(Position, new Vector3(Target.x, Position.y, Target.z), distance);
+            // Integrate the remaining area of a linear deceleration, including the last partial frame.
+            float remaining = stopDistance * (1f - fraction) * (1f - fraction);
+            var destination = new Vector3(Target.x, Position.y, Target.z);
+            var next = Vector3.MoveTowards(destination, Position, remaining);
             if (!WalkRoute.Clear(Position, next))
             {
                 stopDistance = 0f;
-                Fail("Blocked");
+                Block("StopBoundary");
                 return;
             }
             Speed = Vector3.Distance(Position, next) / Time.deltaTime;
             motor.ApplyPose(next, motor.transform.rotation);
-            stopDistance -= distance;
-            if (fraction >= 1f || stopDistance < 0.001f) stopDistance = 0f;
+            if (fraction >= 1f) stopDistance = 0f;
         }
 
         private void LateUpdate()
         {
             if (posture) posture.WalkingBlend = Mathf.MoveTowards(posture.WalkingBlend, walking ? 1f : 0f, Time.deltaTime / StopDuration);
+            if (calibrated && posture && transform != motor.transform)
+                transform.localPosition = modelOrigin + Vector3.up * (posture.WalkingBlend * WalkModelOffset);
             if (!walking) animator.speed = Mathf.MoveTowards(animator.speed, 1f, Time.deltaTime / StopDuration);
         }
 
         private void OnDisable()
         {
             if (turn) turn.Cancel();
+            if (calibrated && transform != motor.transform) transform.localPosition = modelOrigin;
             if (animator) animator.speed = 1f;
             if (Active) Report(State = MoveState.Cancelled);
             walking = false;
             Speed = 0f;
+        }
+
+        private void OnDestroy()
+        {
+            if (calibrated) Destroy(calibrated);
         }
     }
 }

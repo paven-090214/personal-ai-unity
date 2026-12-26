@@ -9,6 +9,8 @@ namespace PersonalAI.Character
     {
         private readonly List<Vector3> points = new List<Vector3>();
         private int next;
+        public IReadOnlyList<Vector3> Points => points;
+        public int Next => next;
         private const float SampleRadius = 0.1f;
 
         public static bool Clear(Vector3 from, Vector3 to)
@@ -26,7 +28,7 @@ namespace PersonalAI.Character
             return Vector3.RotateTowards(forward, safe.normalized, maxDegrees * Mathf.Deg2Rad, 0f);
         }
 
-        public static bool TryAdvance(Vector3 position, Vector3 heading, float distance, out Vector3 next)
+        public static bool TryAdvance(Vector3 position, ref Vector3 heading, float distance, out Vector3 next)
         {
             next = position + heading * distance;
             if (Clear(position, next)) return true;
@@ -36,7 +38,8 @@ namespace PersonalAI.Character
             if (inward.sqrMagnitude < 0.01f) inward = boundary.normal;
             var tangent = Vector3.ProjectOnPlane(heading, inward);
             if (tangent.sqrMagnitude < 0.1f) return false;
-            next = position + (tangent.normalized + inward * 0.15f).normalized * distance;
+            heading = (tangent.normalized + inward * 0.15f).normalized;
+            next = position + heading * distance;
             return Clear(position, next);
         }
 

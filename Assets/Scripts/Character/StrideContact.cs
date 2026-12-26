@@ -2,6 +2,13 @@ using UnityEngine;
 
 namespace PersonalAI.Character
 {
+    [System.Flags]
+    public enum FootCorrections
+    {
+        None = 0, Height = 1, Lock = 2, Rotation = 4, Width = 8,
+        All = Height | Lock | Rotation | Width
+    }
+
     [RequireComponent(typeof(Animator))]
     public sealed class StrideContact : MonoBehaviour
     {
@@ -26,7 +33,23 @@ namespace PersonalAI.Character
         [SerializeField] private float stanceDrop = 0.013f;
         public float SoleOffset => soleOffset;
         public bool CorrectSoles { get; set; }
+        public FootCorrections Corrections { get; set; } = FootCorrections.All;
         public bool StraightWalk { get; set; }
+
+        // The local retargeted copy shares the original controller's transitions and root motion.
+        internal static AnimatorOverrideController CalibratedWalk(RuntimeAnimatorController source)
+        {
+            var clip = Resources.Load<AnimationClip>("KeiCasual");
+            if (!clip || !source) return null;
+            foreach (var original in source.animationClips)
+            {
+                if (original.name != "StrideCasual") continue;
+                var result = new AnimatorOverrideController(source);
+                result[original] = clip;
+                return result;
+            }
+            return null;
+        }
 
         private void Awake()
         {
@@ -53,7 +76,8 @@ namespace PersonalAI.Character
             float width = Vector3.Dot(r - l, actor.right);
             if (CorrectSoles)
             {
-                float lateral = Mathf.Clamp((0.05f - width) * 0.5f, 0f, 0.055f);
+                float lateral = Corrections.HasFlag(FootCorrections.Width)
+                    ? Mathf.Clamp((0.05f - width) * 0.5f, 0f, 0.055f) : 0f;
                 CorrectSole(AvatarIKGoal.LeftFoot, left, l, lr, lh, -lateral);
                 CorrectSole(AvatarIKGoal.RightFoot, right, r, rr, rh, lateral);
                 return;
@@ -93,17 +117,17 @@ namespace PersonalAI.Character
             bool wasTracking = support.HasPrevious;
             var travel = Vector3.ProjectOnPlane(position - support.Previous, Vector3.up);
             float maxSpeed = support.Locked ? 0.45f : 0.35f;
-            bool planted = support.HasPrevious && height < (support.Locked ? 0.035f : 0.025f)
+            bool planted = Corrections.HasFlag(FootCorrections.Lock) && support.HasPrevious && height < (support.Locked ? 0.035f : 0.025f)
                 && travel.magnitude < maxSpeed * Time.deltaTime;
             if (planted && !support.Locked) support.Anchor = position;
             support.Locked = planted;
             support.Previous = position;
             support.HasPrevious = true;
-            var offset = Vector3.up * lift + actor.right * lateral;
+            var offset = actor.right * lateral;
             // Lower a nearly flat shoe near the floor without pulling the swinging foot down.
             float nearGround = Mathf.Clamp01((0.035f - height) / 0.022f);
             float flat = Mathf.Clamp01(1f - Mathf.Abs((rotation * Vector3.forward).y) / 0.28f);
-            offset.y -= nearGround * flat * stanceDrop;
+            if (Corrections.HasFlag(FootCorrections.Height)) offset.y = lift - nearGround * flat * stanceDrop;
             support.Grip = Mathf.MoveTowards(support.Grip, planted ? 1f : 0f, Time.deltaTime / 0.08f);
             if (support.Grip > 0f)
             {
@@ -112,6 +136,7 @@ namespace PersonalAI.Character
             }
             animator.SetIKPositionWeight(foot, Mathf.Clamp01(offset.magnitude / 0.012f));
             animator.SetIKPosition(foot, position + offset);
+            if (!Corrections.HasFlag(FootCorrections.Rotation)) return;
             // Keep ankle rotation continuous when position IK bends the knee during toe-off.
             var local = Quaternion.Inverse(actor.rotation) * rotation;
             if (wasTracking)

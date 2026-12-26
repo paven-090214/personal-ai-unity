@@ -55,6 +55,16 @@ namespace PersonalAI.Diagnostics
         private HairLimits hairLimits;
         private int turnAngle = 180;
         private bool refined = true;
+        private static readonly string[] Trials = { "원본", "발 높이", "발 고정", "발목 회전", "양발 간격", "자세", "전체" };
+        private static readonly FootCorrections[] TrialFeet =
+        {
+            FootCorrections.None, FootCorrections.Height, FootCorrections.Lock, FootCorrections.Rotation,
+            FootCorrections.Width, FootCorrections.None, FootCorrections.All
+        };
+        private AnimatorOverrideController calibrated;
+        private int trial;
+        private bool UseCalibrated => CompareCasual && trial == Trials.Length && calibrated;
+        private bool CompareCasual => Refined && source == 2 && action == 1;
         private bool Refined => useStepTurn && Enhanced && refined;
         private bool StepTurning => Refined && action == 2;
         private HairPreview hair;
@@ -84,6 +94,8 @@ namespace PersonalAI.Diagnostics
             if (loopController) stride = animator.gameObject.AddComponent<StrideContact>();
             if (useStepTurn)
             {
+                calibrated = StrideContact.CalibratedWalk(loopController);
+                trial = calibrated ? Trials.Length : 5;
                 posture = animator.gameObject.AddComponent<KeiPosture>();
                 hairLimits = animator.gameObject.AddComponent<HairLimits>();
                 turn = animator.gameObject.AddComponent<StepTurn>();
@@ -134,15 +146,18 @@ namespace PersonalAI.Diagnostics
             if (turn)
             {
                 turn.enabled = false;
-                posture.enabled = Refined;
+                posture.enabled = Refined && (!CompareCasual || trial >= 5);
+                posture.WalkingBlend = 0f;
                 hairLimits.enabled = Refined;
             }
             if (stride)
             {
                 stride.enabled = false;
-                stride.enabled = Enhanced && contact && !StepTurning;
+                stride.Corrections = UseCalibrated ? FootCorrections.None :
+                    CompareCasual ? TrialFeet[trial] : FootCorrections.All;
+                stride.enabled = Enhanced && contact && !StepTurning && stride.Corrections != FootCorrections.None;
                 stride.StraightWalk = action == 1;
-                stride.CorrectSoles = Refined && source == 2 && action == 1;
+                stride.CorrectSoles = CompareCasual;
             }
             hair.SetEnabled(hairEnabled);
             animator.speed = 1f;
@@ -151,7 +166,7 @@ namespace PersonalAI.Diagnostics
             pose.enabled = source == 1;
             rootMotion.enabled = capturedMotion && !StepTurning;
             animator.applyRootMotion = capturedMotion && !StepTurning;
-            animator.runtimeAnimatorController = Enhanced ? loopController :
+            animator.runtimeAnimatorController = UseCalibrated ? calibrated : Enhanced ? loopController :
                 capturedMotion ? (contact && contactController ? contactController : captured) : previous;
             animator.Rebind();
             var origin = !capturedMotion && action == 2 ? comparison.TurnOrigin : start.position;
@@ -339,7 +354,7 @@ namespace PersonalAI.Diagnostics
                 GUI.matrix = saved;
                 return;
             }
-            GUI.Box(new Rect(12, 12, 570, StepTurning ? 313 : loopController ? 275 : 236), GUIContent.none);
+            GUI.Box(new Rect(12, 12, 570, StepTurning || CompareCasual ? 313 : loopController ? 275 : 236), GUIContent.none);
             var clip = StepTurning && phase == Phase.Moving ? $"제자리 회전 {turnAngle}°" : Clip(phase == Phase.Moving ? action : 0);
             GUI.Label(new Rect(24, 17, 422, 30), Sources[source] + "   /   " + clip, label);
             bool replay = GUI.Button(new Rect(453, 17, 115, 28), "다시 보기", button);
@@ -354,8 +369,30 @@ namespace PersonalAI.Diagnostics
             if (nextMode >= 2 && nextAction == 2 && nextAction != action) nextMode = 1;
             if (nextMode >= 2) nextAction = 1;
             bool nextContact = contact;
+            if (CompareCasual)
+            {
+                int selected = Buttons(Trials, trial, 281);
+                if (calibrated)
+                {
+                    GUI.backgroundColor = UseCalibrated ? Color.cyan : Color.white;
+                    if (GUI.Button(new Rect(230, 244, 138, 32), "보행 클립 사본", button))
+                        selected = Trials.Length;
+                    GUI.backgroundColor = Color.white;
+                }
+                if (selected != trial)
+                {
+                    trial = selected;
+                    nextContact = true;
+                    replay = true;
+                }
+            }
             GUI.enabled = active && nextSource >= 2 && feet && !(Refined && nextAction == 2);
             string footLabel = Refined && nextAction == 2 ? "회전 접지" : contact ? "발 보정 켬" : "발 보정 끔";
+            if (CompareCasual && (UseCalibrated || TrialFeet[trial] == FootCorrections.None))
+            {
+                footLabel = "발 보정 없음";
+                GUI.enabled = false;
+            }
             if (GUI.Button(new Rect(460, 205, 108, 32), footLabel, button))
                 nextContact = !contact;
             GUI.enabled = active;
@@ -441,6 +478,7 @@ namespace PersonalAI.Diagnostics
         {
             Time.timeScale = initialTimeScale;
             if (font) Destroy(font);
+            if (calibrated) Destroy(calibrated);
         }
 
         private void OnDisable()
