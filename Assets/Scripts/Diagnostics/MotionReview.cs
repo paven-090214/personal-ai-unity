@@ -19,7 +19,7 @@ namespace PersonalAI.Diagnostics
         private static readonly string[] Modes = { "출발·정지", "연속 걷기", "10초 이상" };
         // Walk loops to play before the last steps begin.
         private static readonly float[] ExitTimes = { 0f, 1.9f, 8f };
-        private static readonly string[] TurnStarts = { "서서 바로 턴", "걷다가 턴", "계속 걷기" };
+        private static readonly string[] TurnStarts = { "서서 바로 턴", "걷다가 턴", "계속 걷기", "제자리 턴" };
         private static readonly string[] TurnNames = { "좌 90°", "우 90°", "180°" };
         private static readonly string[] TurnClips = { "TurnLeft90", "TurnRight90", "Turn180" };
         private static readonly float[] TurnAngles = { -90f, 90f, -180f };
@@ -189,6 +189,7 @@ namespace PersonalAI.Diagnostics
             passing = null;
             ending = false;
             if (turnStart == 2) BeginStep("Start");
+            else if (turnStart == 3 && walkTurn.Pivot(TurnAngles[turnChoice], 1f) is WalkTurnSet.Turn pivot) walkTurn.BeginPivot(pivot, 1f);
             else walkTurn.Begin(FindTurn((turnStart == 1 ? "Walk" : "") + TurnClips[turnChoice]));
         }
 

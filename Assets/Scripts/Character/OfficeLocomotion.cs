@@ -66,6 +66,8 @@ namespace PersonalAI.Character
         // Pace at which the walk loop plays at its own speed.
         private const float WalkSpeed = 0.93f;
         private const float HaltDistance = 0.9f;
+        // Closer goals are faced on the spot, so the steps do not pass them.
+        private const float PivotRoom = 0.8f;
         private const float SharpAngle = 70f;
         private const float CloseDistance = 0.15f;
         private const float BlockedTolerance = 0.02f;
@@ -211,7 +213,7 @@ namespace PersonalAI.Character
             if (posture) posture.WalkingBlend = 0f;
         }
 
-        // Takes a few steps while turning, or turns on the spot when there is no room.
+        // Takes two or three steps while turning, on the spot when there is no room to move.
         public bool Turn(float degrees)
         {
             if (Active) return false;
@@ -219,13 +221,7 @@ namespace PersonalAI.Character
             alignOnly = true;
             degrees = Mathf.Clamp(degrees, -180f, 180f);
             goalHeading = Quaternion.AngleAxis(degrees, Vector3.up) * motor.transform.rotation;
-            WalkTurnSet.Turn chosen = null;
-            foreach (var option in walkTurn.Turns)
-                if (option.walkIn < 0f && option.walkOut < 0f && Mathf.Abs(Mathf.DeltaAngle(option.angle, degrees)) < 1f &&
-                    (chosen == null || option.path.Length < chosen.path.Length) && Fits(option, Position, out _))
-                    chosen = option;
-            if (chosen != null) BeginWalkTurn(chosen);
-            else BeginTurn(degrees);
+            BeginTurn(degrees);
             return true;
         }
 
@@ -337,13 +333,44 @@ namespace PersonalAI.Character
             State = MoveState.Stopping;
         }
 
+        // A turn towards a goal aims from the place where the steps end.
+        private bool BeginPivot(float angle, bool toGoal)
+        {
+            for (float room = tightCorner ? 0f : 1f; room >= 0f; room--)
+            {
+                float degrees = angle;
+                var pivot = walkTurn.Pivot(degrees, room);
+                for (int i = 0; toGoal && room > 0f && pivot != null && i < 3; i++)
+                {
+                    var end = Position + motor.transform.rotation * pivot.path[pivot.path.Length - 1];
+                    if (!WalkRoute.Measure(end, ResolvedTarget, out float length, out var direction) || length < PivotRoom)
+                    {
+                        pivot = null;
+                        break;
+                    }
+                    float turned = Vector3.SignedAngle(motor.transform.forward, direction, Vector3.up);
+                    // Half a turn may go either way. Keep to the side it began on.
+                    degrees = turned * angle < 0f && Mathf.Abs(turned) > 90f ? 180f * Mathf.Sign(angle) : turned;
+                    pivot = walkTurn.Pivot(degrees, room);
+                }
+                if (pivot == null || !Fits(pivot, Position, out _)) continue;
+                BeginWalkTurn(pivot, room);
+                return true;
+            }
+            return false;
+        }
+
         private void BeginTurn(float angle)
         {
+            bool started = BeginPivot(angle, !alignOnly);
+            tightCorner = false;
+            if (started) return;
+            // Without the local clips.
             turn.Begin(angle);
             State = MoveState.Turning;
         }
 
-        private void BeginWalkTurn(WalkTurnSet.Turn chosen)
+        private void BeginWalkTurn(WalkTurnSet.Turn chosen, float room = -1f)
         {
             walking = false;
             upcoming = null;
@@ -351,7 +378,8 @@ namespace PersonalAI.Character
             blocked = 0f;
             turnStart = new Pose(Position, motor.transform.rotation);
             turnPath = chosen.path;
-            walkTurn.Begin(chosen);
+            if (room < 0f) walkTurn.Begin(chosen);
+            else walkTurn.BeginPivot(chosen, room);
             State = MoveState.Turning;
         }
 
@@ -438,6 +466,8 @@ namespace PersonalAI.Character
             foreach (var option in walkTurn.Turns)
             {
                 if (walking != option.walkIn >= 0f) continue;
+                // From Stand to Stand, the small turns are enough.
+                if (!walking && option.walkOut < 0f && walkTurn.Pivot(option.angle, 0f) != null) continue;
                 float ahead = walking ? walkTurn.Distance(option) : 0f;
                 if (float.IsInfinity(ahead)) continue;
                 var origin = Position + forward * ahead;
@@ -528,10 +558,13 @@ namespace PersonalAI.Character
             var first = walking ? null : ChooseStart(remaining);
             if (!walking && (tightCorner || Mathf.Abs(angle) > (first != null && first.walkOut < 0f ? ShortWalkAngle : SharpAngle)))
             {
-                tightCorner = false;
                 var chosen = Mathf.Abs(angle) <= SharpAngle ? null : ChooseTurn();
-                if (chosen != null) BeginWalkTurn(chosen);
-                else BeginTurn(angle);
+                if (chosen == null) BeginTurn(angle);
+                else
+                {
+                    tightCorner = false;
+                    BeginWalkTurn(chosen);
+                }
                 return;
             }
             if (first != null)

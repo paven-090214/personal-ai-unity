@@ -99,6 +99,9 @@ namespace PersonalAI.Tests
             for (int i = 1; i < path.Length; i++)
                 path[i] = path[i - 1] + Quaternion.Euler(0f, (i - 0.5f) * 4.5f, 0f) * Vector3.forward * 0.05f;
             set.turns = new[] { new WalkTurnSet.Turn { state = "Arc", angle = 90f, path = path } };
+            // The same clip serves a commanded quarter turn. Other angles turn without clips.
+            var arc = new WalkTurnSet.Arc { angle = 90f, path = path };
+            set.pivots = new[] { new WalkTurnSet.Pivot { state = "Arc", smallest = 89f, largest = 91f, arcs = new[] { arc, arc } } };
             return set;
         }
 

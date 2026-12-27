@@ -12,6 +12,7 @@ namespace PersonalAI.Character
         // The poses already match at both ends. The fade only absorbs the idle sway and posture.
         private const float BlendTime = 0.12f;
         private static readonly int Travel = Animator.StringToHash("Travel");
+        private static readonly int Angle = Animator.StringToHash("Angle");
         private Animator animator;
         private CharacterMotor motor;
         private WalkTurnSet set;
@@ -27,6 +28,35 @@ namespace PersonalAI.Character
 
         // Straight walks that begin or end in Stand.
         public IReadOnlyList<WalkTurnSet.Step> Steps => set ? set.steps : Array.Empty<WalkTurnSet.Step>();
+        // A small turn on or near the spot. Returns null when no local clip covers the angle.
+        public WalkTurnSet.Turn Pivot(float degrees, float travel)
+        {
+            if (!set) return null;
+            float size = Mathf.Abs(degrees);
+            foreach (var option in set.pivots)
+            {
+                var arcs = option.arcs;
+                if (arcs[0].angle * degrees < 0f || size < option.smallest || size > option.largest ||
+                    !animator.HasState(0, Animator.StringToHash(option.state))) continue;
+                int next = 1;
+                while (next < arcs.Length - 1 && size > Mathf.Abs(arcs[next].angle)) next++;
+                var from = arcs[next - 1];
+                var to = arcs[next];
+                float blend = Mathf.InverseLerp(Mathf.Abs(from.angle), Mathf.Abs(to.angle), size);
+                var path = new Vector3[from.path.Length];
+                for (int i = 0; i < path.Length; i++) path[i] = Vector3.Lerp(from.path[i], to.path[i], blend) * travel;
+                return new WalkTurnSet.Turn { state = option.state, angle = degrees, path = path };
+            }
+            return null;
+        }
+
+        public void BeginPivot(WalkTurnSet.Turn next, float travel)
+        {
+            animator.SetFloat(Travel, travel);
+            animator.SetFloat(Angle, Mathf.Abs(next.angle));
+            Begin(next);
+        }
+
         // Seconds into the current clip.
         public float Elapsed
         {

@@ -27,7 +27,25 @@ namespace PersonalAI.Character
             public float longest;
         }
 
+        // A small curved turn of two or three steps. It covers every angle in its range, and can shrink to the spot.
+        [Serializable]
+        public sealed class Pivot
+        {
+            public string state;
+            // Positive to the right.
+            public float smallest, largest;
+            public Arc[] arcs;
+        }
+
+        [Serializable]
+        public sealed class Arc
+        {
+            public float angle;
+            public Vector3[] path;
+        }
+
         public Turn[] turns;
+        public Pivot[] pivots = Array.Empty<Pivot>();
         public Step[] steps = Array.Empty<Step>();
         // Length of the walk loop in seconds.
         public float cycle;
