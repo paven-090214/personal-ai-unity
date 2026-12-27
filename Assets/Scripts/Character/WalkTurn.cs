@@ -23,7 +23,6 @@ namespace PersonalAI.Character
         public bool Continues => turn != null && turn.walkOut >= 0f;
         // The clips are local assets, so there may be none.
         public IReadOnlyList<WalkTurnSet.Turn> Turns => set ? set.turns : Array.Empty<WalkTurnSet.Turn>();
-        public float Cycle => set ? set.cycle : 0f;
 
         private void Awake()
         {

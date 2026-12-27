@@ -7,7 +7,6 @@ namespace PersonalAI.Character
     {
         [SerializeField] private LocomotionAnimation animationDriver;
         private Vector3 velocity;
-        private Quaternion? facing;
         private OfficeLocomotion locomotion;
 
         internal void Bind(OfficeLocomotion controller)
@@ -24,21 +23,12 @@ namespace PersonalAI.Character
         public void SetVelocity(Vector3 worldVelocity)
         {
             velocity = Vector3.ProjectOnPlane(worldVelocity, Vector3.up);
-            facing = null;
-        }
-
-        public void SetMotion(Vector3 worldVelocity, Quaternion orientation)
-        {
-            SetVelocity(worldVelocity);
-            facing = orientation;
         }
 
         private void Update()
         {
             if (locomotion) return;
-            if (facing.HasValue)
-                transform.rotation = facing.Value;
-            else if (velocity.sqrMagnitude > 0f)
+            if (velocity.sqrMagnitude > 0f)
                 transform.rotation = Quaternion.LookRotation(velocity);
             transform.position += velocity * Time.deltaTime;
             animationDriver.SetSpeed(velocity.magnitude);

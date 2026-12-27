@@ -12,11 +12,7 @@ namespace PersonalAI.Diagnostics
         private Pose fixedPose;
         private Pose origin;
         private bool showPath;
-        private bool comparing;
-        private int leg;
-        private int comparisonCommand;
-        private string comparisonResult;
-        private const float PanelHeight = 248f;
+        private const float PanelHeight = 188f;
         private int fixedMask;
         private float fixedSize;
         private int view;
@@ -33,27 +29,15 @@ namespace PersonalAI.Diagnostics
             fixedPose = new Pose(viewCamera.transform.position, viewCamera.transform.rotation);
             fixedMask = viewCamera.cullingMask;
             fixedSize = viewCamera.orthographicSize;
-            grid = new MotionGrid(actor.Position, true, false);
+            grid = new MotionGrid(actor.Position);
             foreach (var renderer in actor.GetComponentsInChildren<Renderer>())
                 renderer.gameObject.layer = 31;
-            var vrm = actor.GetComponent<UniVRM10.Vrm10Instance>();
-            new HairPreview(vrm, true);
+            new HairPreview(actor.GetComponent<UniVRM10.Vrm10Instance>());
             actor.MoveTo(destinations[0].position);
         }
 
         private void LateUpdate()
         {
-            if (comparing && (actor.CommandId != comparisonCommand || !actor.Active))
-            {
-                if (actor.CommandId != comparisonCommand || actor.State != MoveState.Arrived)
-                    comparing = false;
-                else if (++leg == 2 * destinations.Length)
-                {
-                    comparing = false;
-                    comparisonResult = "이전·개선 경로 모두 도착";
-                }
-                else RunLeg();
-            }
             if (view == 0) return;
             var center = actor.Position + Vector3.up * 0.89f;
             followHeading = Quaternion.Slerp(followHeading, actor.transform.rotation, 1f - Mathf.Exp(-Time.deltaTime * 9f));
@@ -73,26 +57,6 @@ namespace PersonalAI.Diagnostics
             viewCamera.orthographicSize = view == 0 ? fixedSize : 1.08f;
             viewCamera.cullingMask = view == 0 ? fixedMask : (1 << 31) | (1 << 30);
             if (view == 0) viewCamera.transform.SetPositionAndRotation(fixedPose.position, fixedPose.rotation);
-        }
-
-        private void RunLeg()
-        {
-            if (leg % destinations.Length == 0)
-            {
-                actor.ResetPreview(origin);
-                actor.Legacy = leg == 0;
-            }
-            actor.MoveTo(destinations[leg % destinations.Length].position);
-            comparisonCommand = actor.CommandId;
-        }
-
-        private void Compare()
-        {
-            if (actor.Active || destinations.Length == 0) return;
-            comparing = true;
-            comparisonResult = null;
-            leg = 0;
-            RunLeg();
         }
 
         private void DrawPath()
@@ -152,18 +116,10 @@ namespace PersonalAI.Diagnostics
             GUILayout.BeginHorizontal();
             foreach (var point in destinations)
                 if (GUILayout.Button(point.name, button, GUILayout.Height(30)))
-                {
-                    comparing = false;
-                    comparisonResult = null;
                     actor.MoveTo(point.position);
-                }
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("취소", button, GUILayout.Height(30)))
-            {
-                comparing = false;
-                actor.Cancel();
-            }
+            if (GUILayout.Button("취소", button, GUILayout.Height(30))) actor.Cancel();
             GUI.enabled = !actor.Active;
             if (GUILayout.Button("좌 90°", button, GUILayout.Height(30))) actor.Turn(-90f);
             if (GUILayout.Button("우 90°", button, GUILayout.Height(30))) actor.Turn(90f);
@@ -179,19 +135,9 @@ namespace PersonalAI.Diagnostics
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(showPath ? "경로 끄기" : "경로 표시", button, GUILayout.Height(28))) showPath = !showPath;
             GUI.enabled = !actor.Active;
-            if (GUILayout.Button("시작 위치", button, GUILayout.Height(28)))
-            {
-                comparisonResult = null;
-                actor.ResetPreview(origin);
-            }
-            if (GUILayout.Button("동일 경로 비교", button, GUILayout.Height(28))) Compare();
-            GUILayout.EndHorizontal();
-            if (GUILayout.Button(actor.Legacy ? "이전 동작" : "개선 동작", button, GUILayout.Height(28)))
-            {
-                comparisonResult = null;
-                actor.Legacy = !actor.Legacy;
-            }
+            if (GUILayout.Button("시작 위치", button, GUILayout.Height(28))) actor.ResetPreview(origin);
             GUI.enabled = true;
+            GUILayout.EndHorizontal();
             string status = actor.State switch
             {
                 MoveState.Starting => "출발",
@@ -203,10 +149,7 @@ namespace PersonalAI.Diagnostics
                 MoveState.Cancelled => "취소됨",
                 _ => "대기"
             };
-            string progress = comparing ? $" · {leg % destinations.Length + 1}/{destinations.Length}" : "";
-            GUILayout.Label($"{status}  {actor.Speed:F2} m/s{progress}", label);
-            string corrections = actor.Calibrated ? "보행 클립 사본 · 자세" : "원본 · 자세";
-            GUILayout.Label(actor.Active ? corrections : comparisonResult ?? corrections, label);
+            GUILayout.Label($"{status}  {actor.Speed:F2} m/s", label);
             GUILayout.EndArea();
             var input = Event.current;
             if (view == 0 && input.type == EventType.MouseDown && input.button == 0 &&
@@ -214,11 +157,7 @@ namespace PersonalAI.Diagnostics
             {
                 var pixel = new Vector3(input.mousePosition.x, Screen.height - input.mousePosition.y);
                 if (Physics.Raycast(viewCamera.ScreenPointToRay(pixel), out var hit, 40f, floor))
-                {
-                    comparing = false;
-                    comparisonResult = null;
                     actor.MoveTo(hit.point);
-                }
             }
         }
 

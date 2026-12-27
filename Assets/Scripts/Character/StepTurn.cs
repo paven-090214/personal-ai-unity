@@ -11,14 +11,13 @@ namespace PersonalAI.Character
         private float release;
         private bool releasing;
         private float weight;
-        private StrideContact contact;
+        [SerializeField] private LayerMask groundLayers = 1 << 30;
         private Quaternion heading;
         private Vector3 center;
         private float degreesPerStep;
         private float elapsed;
         private int steps;
         private float stepTime;
-        public bool Legacy { get; set; }
         public int Steps => steps;
         public float ArmSwing { get; private set; }
         private Vector3 leftOffset, rightOffset;
@@ -31,7 +30,6 @@ namespace PersonalAI.Character
             animator = GetComponent<Animator>();
             motor = GetComponentInParent<CharacterMotor>();
             actor = motor.transform;
-            contact = GetComponent<StrideContact>();
         }
 
         public void Begin(float degrees)
@@ -39,9 +37,8 @@ namespace PersonalAI.Character
             center = actor.position;
             heading = actor.rotation;
             float angle = Mathf.Abs(degrees);
-            steps = Legacy ? Mathf.Max(2, Mathf.CeilToInt(angle / 45f) * 2)
-                : Mathf.Max(2, Mathf.CeilToInt(angle / 30f));
-            stepTime = Legacy ? 0.31f : Mathf.Clamp(0.15f + angle / (steps * 275f), 0.21f, 0.34f);
+            steps = Mathf.Max(2, Mathf.CeilToInt(angle / 30f));
+            stepTime = Mathf.Clamp(0.15f + angle / (steps * 275f), 0.21f, 0.34f);
             degreesPerStep = degrees / steps;
             elapsed = 0f;
             calibrated = false;
@@ -69,7 +66,7 @@ namespace PersonalAI.Character
             float progress = elapsed / stepTime;
             int step = Mathf.Min(Mathf.FloorToInt(progress), steps - 1);
             float blend = Mathf.SmoothStep(0f, 1f, progress - step);
-            float rotation = Legacy ? step + blend : Mathf.Lerp(progress, step + blend, 0.2f);
+            float rotation = Mathf.Lerp(progress, step + blend, 0.2f);
             motor.ApplyPose(center, Quaternion.AngleAxis(rotation * degreesPerStep, Vector3.up) * heading);
             ArmSwing = Mathf.Sin(progress * Mathf.PI) * 5f;
             if (elapsed >= steps * stepTime - 0.00001f)
@@ -117,7 +114,8 @@ namespace PersonalAI.Character
             float angle = Mathf.Lerp(from, to, Mathf.SmoothStep(0f, 1f, fraction)) * degreesPerStep;
             Quaternion yaw = Quaternion.AngleAxis(angle, Vector3.up);
             var target = center + yaw * offset;
-            float ground = contact ? contact.GroundAt(target, center.y) : center.y;
+            float ground = Physics.Raycast(target + Vector3.up * 0.4f, Vector3.down, out var hit,
+                0.8f, groundLayers, QueryTriggerInteraction.Ignore) ? hit.point.y : center.y;
             target.y += ground - center.y + (moving ? 0.048f * swing : 0f);
             animator.SetIKPositionWeight(foot, weight);
             animator.SetIKRotationWeight(foot, weight);
