@@ -1,4 +1,5 @@
 using PersonalAI.Character;
+using PersonalAI.Observation;
 using UnityEngine;
 
 namespace PersonalAI.Diagnostics
@@ -9,7 +10,8 @@ namespace PersonalAI.Diagnostics
         [SerializeField] private Camera viewCamera;
         [SerializeField] private Transform[] destinations;
         [SerializeField] private LayerMask floor;
-        private Pose fixedPose;
+        // Shows the room. The views for checking the walk below take the camera over from it.
+        private ObserverCamera observer;
         private Pose origin;
         private bool showPath;
         private const float PanelHeight = 188f;
@@ -26,7 +28,7 @@ namespace PersonalAI.Diagnostics
         private void Start()
         {
             origin = new Pose(actor.Position, actor.transform.rotation);
-            fixedPose = new Pose(viewCamera.transform.position, viewCamera.transform.rotation);
+            observer = viewCamera.GetComponent<ObserverCamera>();
             fixedMask = viewCamera.cullingMask;
             fixedSize = viewCamera.orthographicSize;
             grid = new MotionGrid(actor.Position);
@@ -51,12 +53,12 @@ namespace PersonalAI.Diagnostics
         private void SetView(int next)
         {
             view = next;
+            observer.enabled = view == 0;
             followHeading = actor.transform.rotation;
             grid.Show(view != 0);
             viewCamera.orthographic = view != 0;
             viewCamera.orthographicSize = view == 0 ? fixedSize : 1.08f;
             viewCamera.cullingMask = view == 0 ? fixedMask : (1 << 31) | (1 << 30);
-            if (view == 0) viewCamera.transform.SetPositionAndRotation(fixedPose.position, fixedPose.rotation);
         }
 
         private void DrawPath()
@@ -127,7 +129,7 @@ namespace PersonalAI.Diagnostics
             GUI.enabled = true;
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Fixed", button, GUILayout.Height(30))) SetView(0);
+            if (GUILayout.Button("방 보기", button, GUILayout.Height(30))) SetView(0);
             if (GUILayout.Button("정면", button, GUILayout.Height(30))) SetView(1);
             if (GUILayout.Button("측면", button, GUILayout.Height(30))) SetView(2);
             if (GUILayout.Button("전신 추적", button, GUILayout.Height(30))) SetView(3);
@@ -154,7 +156,7 @@ namespace PersonalAI.Diagnostics
             GUILayout.EndArea();
             var input = Event.current;
             if (view == 0 && input.type == EventType.MouseDown && input.button == 0 &&
-                !new Rect(12, 12, 392, PanelHeight).Contains(input.mousePosition))
+                !new Rect(12, 12, 392, PanelHeight).Contains(input.mousePosition) && !observer.Covers(input.mousePosition))
             {
                 var pixel = new Vector3(input.mousePosition.x, Screen.height - input.mousePosition.y);
                 if (Physics.Raycast(viewCamera.ScreenPointToRay(pixel), out var hit, 40f, floor))
