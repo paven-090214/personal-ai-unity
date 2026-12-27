@@ -7,8 +7,8 @@ namespace PersonalAI.Interactions
     public enum SeatState { Available, Reserved, Occupied }
 
     // One place to sit. It is a child of the furniture, so it moves with it. Its own position is where Kei's hips
-    // come to rest, at floor level, and its z axis is the way she faces. A seat that is set up wrongly is not registered.
-    public sealed class Seat : MonoBehaviour
+    // come to rest, at floor level, and its z axis is the way she faces.
+    public sealed class Seat : SceneObject
     {
         // The clips step straight back onto the seat.
         private const float SideTolerance = 0.02f, LevelTolerance = 0.02f, HeadingTolerance = 3f;
@@ -16,17 +16,13 @@ namespace PersonalAI.Interactions
         private const float BodyRadius = 0.2f, BodyBottom = 0.15f, BodyTop = 1.1f;
         private static readonly List<Seat> seats = new List<Seat>();
         private static readonly Collider[] touched = new Collider[32];
-        public static IReadOnlyList<Seat> All => seats;
+        public static new IReadOnlyList<Seat> All => seats;
 
-        [SerializeField] private string id;
-        [SerializeField, Tooltip("What the AI calls it.")] private string label;
         [SerializeField, Tooltip("Where Kei stands before sitting down and after getting up.")] private Transform approach;
         [SerializeField, Min(0f), Tooltip("Top of the seat above the floor, in metres.")] private float height = 0.45f;
         [SerializeField] private SeatSpace space;
         private object user;
 
-        public string Id => id;
-        public string Label => label;
         public float Height => height;
         public SeatSpace Space => space;
         // While it is not available, the furniture must stay where it is.
@@ -36,22 +32,22 @@ namespace PersonalAI.Interactions
         // Degrees clockwise from the world's z axis.
         public float Heading => transform.eulerAngles.y;
 
-        public static Seat Find(string id)
+        public override Vector3 SightPoint => Place + Vector3.up * height;
+        protected override string Problem => Misplaced;
+
+        public static new Seat Find(string id) => SceneObject.Find(id) as Seat;
+
+        protected override void OnEnable()
         {
-            foreach (var seat in seats)
-                if (seat.id == id) return seat;
-            return null;
+            base.OnEnable();
+            if (SceneObject.Find(Id) == this) seats.Add(this);
         }
 
-        private void OnEnable()
+        protected override void OnDisable()
         {
-            var twin = Find(id);
-            string problem = string.IsNullOrEmpty(id) ? "it has no ID" : twin ? $"{twin.name} already has the ID {id}" : Misplaced;
-            if (problem == null) seats.Add(this);
-            else Debug.LogError($"The seat {name} was not registered: {problem}.", this);
+            base.OnDisable();
+            seats.Remove(this);
         }
-
-        private void OnDisable() => seats.Remove(this);
 
         // What is wrong with the place to stand, or null. It has to be straight in front, level, and face the same way.
         public string Misplaced

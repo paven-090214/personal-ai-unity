@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using PersonalAI.Actions;
 using PersonalAI.Character;
 using PersonalAI.Interactions;
@@ -16,11 +17,16 @@ namespace PersonalAI.Diagnostics
         private ObserverCamera observer;
         private Pose origin;
         private bool showPath;
-        private float PanelHeight => (actions && Seat.All.Count > 0 ? 224f : 188f) + (view == ContactView ? 26f : 0f);
+        private float PanelHeight => (actions && Seat.All.Count > 0 ? 224f : 188f) + (view == ContactView ? 26f : 0f) + (CanLook ? 60f : 0f);
+        private bool CanLook => actions && sights.Count > 0;
         // Only in rooms with a registered seat.
         private ActionExecutor actions;
         private int requests;
         private string refusal;
+        // Everything registered that is not a seat.
+        private readonly List<SceneObject> sights = new List<SceneObject>();
+        private string lookProblem;
+        private const int FaceView = 5;
         private int fixedMask;
         private float fixedSize;
         private CameraClearFlags fixedClear;
@@ -28,6 +34,7 @@ namespace PersonalAI.Diagnostics
         // Looks at the hips from the side and shows how the skin lies on the seat.
         private const int ContactView = 4;
         private SeatContact contact;
+        private GazeMotion gaze;
         private int view;
         private GUIStyle button;
         private GUIStyle label;
@@ -43,9 +50,12 @@ namespace PersonalAI.Diagnostics
             actions = actor.GetComponentInParent<ActionExecutor>();
             if (actions)
             {
-                actions.Completed += result => refusal = result.Reason;
-                actions.Interrupted += result => refusal = result.Reason;
+                actions.Completed += Report;
+                actions.Interrupted += Report;
+                foreach (var item in SceneObject.All)
+                    if (!(item is Seat)) sights.Add(item);
             }
+            gaze = actor.GetComponent<GazeMotion>();
             fixedMask = viewCamera.cullingMask;
             fixedSize = viewCamera.orthographicSize;
             fixedClear = viewCamera.clearFlags;
@@ -57,9 +67,25 @@ namespace PersonalAI.Diagnostics
             actor.MoveTo(destinations[0].position);
         }
 
+        private void Report(ActionResult result)
+        {
+            if (result.Type.StartsWith("look")) lookProblem = result.Reason;
+            else refusal = result.Reason;
+        }
+
         private void LateUpdate()
         {
             if (view == 0) return;
+            if (view == FaceView)
+            {
+                // Stays in front of the body, so one can see the eyes and the head move against it.
+                followHeading = Quaternion.Slerp(followHeading, actor.transform.rotation, 1f - Mathf.Exp(-Time.deltaTime * 9f));
+                var face = actor.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Head).position + Vector3.up * 0.06f;
+                viewCamera.orthographicSize = Mathf.Max(0.27f, 0.25f / viewCamera.aspect);
+                viewCamera.transform.position = face + followHeading * Vector3.forward * 2f;
+                viewCamera.transform.LookAt(face);
+                return;
+            }
             if (view == ContactView)
             {
                 // Only Kei and the furniture she uses are drawn, on a dark background.
@@ -151,6 +177,38 @@ namespace PersonalAI.Diagnostics
             GUILayout.EndHorizontal();
         }
 
+        private void LookButtons()
+        {
+            GUILayout.BeginHorizontal();
+            string id = "look-" + requests;
+            foreach (var item in sights)
+                if (item && GUILayout.Button(item.Label, button, GUILayout.Height(30))) AskedToLook(actions.LookAt(id, item.Id));
+            if (GUILayout.Button("앞 보기", button, GUILayout.Height(30))) AskedToLook(actions.LookAhead(id));
+            if (GUILayout.Button("얼굴", button, GUILayout.Height(30))) SetView(view == FaceView ? 0 : FaceView);
+            GUILayout.EndHorizontal();
+        }
+
+        private void AskedToLook(ActionResult answer)
+        {
+            requests++;
+            lookProblem = answer.Reason;
+        }
+
+        private string LookText()
+        {
+            string problem = lookProblem switch
+            {
+                null or "Replaced" or "NotLooking" => null,
+                "OutOfReach" => "볼 수 없음 · 고개가 닿지 않는 방향",
+                "ObjectGone" => "그만 봄 · 대상이 없어짐",
+                "MotionMissing" => "볼 수 없음 · 시선 제어가 없음",
+                _ => "볼 수 없음 · " + lookProblem
+            };
+            if (problem != null) return problem;
+            if (!actions.LookingAt) return "시선 · 앞";
+            return $"시선 · {actions.LookingAt.Label}" + (actions.CurrentLook != null ? "(으)로 옮기는 중" : gaze && !gaze.InReach ? " (지금은 뒤쪽이라 앞을 봄)" : "");
+        }
+
         private string ContactText()
         {
             var buttocks = contact.Buttocks;
@@ -229,6 +287,7 @@ namespace PersonalAI.Diagnostics
             GUI.enabled = true;
             GUILayout.EndHorizontal();
             if (actions && Seat.All.Count > 0) SeatButtons();
+            if (CanLook) LookButtons();
             string status = SeatText() ?? actor.State switch
             {
                 MoveState.Starting => "출발",
@@ -241,6 +300,7 @@ namespace PersonalAI.Diagnostics
                 _ => "대기"
             };
             GUILayout.Label($"{status}  {actor.Speed:F2} m/s", label);
+            if (CanLook) GUILayout.Label(LookText(), label);
             if (view == ContactView) GUILayout.Label(ContactText(), label);
             GUILayout.EndArea();
             var input = Event.current;

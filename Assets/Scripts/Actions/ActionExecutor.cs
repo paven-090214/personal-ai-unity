@@ -33,6 +33,7 @@ namespace PersonalAI.Actions
 
     // Runs one action at a time and passes the body from walking to sitting and back.
     // Sitting down and getting up are separate actions. In between, Kei stays seated and other actions can follow.
+    // Looking at something does not need the body, so it runs beside all of these and lasts until Kei is told otherwise.
     public sealed class ActionExecutor : MonoBehaviour
     {
         // How far Kei may stand from the place in front of the seat.
@@ -53,12 +54,29 @@ namespace PersonalAI.Actions
         // Between the first step back and the end of getting up.
         private bool sitting;
 
+        // Seconds in which the eyes should be on their target, once nothing keeps Kei from facing it.
+        private const float LookTime = 5f;
+        // Something too high or too low does not come into reach by turning.
+        private const float LeastTurn = 30f;
+        private GazeMotion gaze;
+        private SceneObject sight;
+        // The request to look or to look ahead again that has no outcome yet, and the one that chose what Kei looks at.
+        private string lookId, lookType, sightId, sightName;
+        private float lookElapsed;
+        // The turn on the spot towards something behind Kei.
+        private int lookCommand;
+        private bool turning, turned;
+
         public event Action<ActionResult> Completed;
-        // Kei had to leave a seat on which an earlier action had left her. Carries that action's ID and the reason.
+        // What an earlier action had achieved is over: Kei had to leave her seat, or what she looked at is gone.
+        // Carries that action's ID and the reason.
         public event Action<ActionResult> Interrupted;
         public Posture Posture { get; private set; }
         public bool Busy => actionId != null || lost != null;
         public string CurrentAction => actionId;
+        public string CurrentLook => lookId;
+        // What Kei looks at whenever it is in reach. Null when she looks ahead.
+        public SceneObject LookingAt => sight;
         // The seat Kei is on or on her way to.
         public Seat Seat => seat;
 
@@ -66,6 +84,7 @@ namespace PersonalAI.Actions
         {
             walker = GetComponentInChildren<OfficeLocomotion>();
             motion = GetComponentInChildren<SitMotion>();
+            gaze = GetComponentInChildren<GazeMotion>();
         }
 
         private void OnEnable() => walker.Completed += Walked;
@@ -73,6 +92,7 @@ namespace PersonalAI.Actions
         private void OnDisable()
         {
             walker.Completed -= Walked;
+            StopLooking(ActionStatus.Cancelled, "Disabled");
             // On the way to a seat. Once Kei is sitting down she finishes, and the outcome follows when this is enabled again.
             if (!Busy || sitting) return;
             walker.Cancel();
@@ -87,7 +107,8 @@ namespace PersonalAI.Actions
             if (refusal == null)
             {
                 if (Posture != Posture.Standing) refusal = "NotStanding";
-                else if (walker.Active || !walker.Available) refusal = "Moving";
+                // A turn just to look at something gives way.
+                else if (walker.Active && !turning || !walker.Available) refusal = "Moving";
                 else if (!target) refusal = "UnknownSeat";
                 else if (target.State != SeatState.Available) refusal = "SeatTaken";
                 else if (!motion || !motion.Ready) refusal = "MotionMissing";
@@ -120,6 +141,108 @@ namespace PersonalAI.Actions
             return accepted;
         }
 
+        // Looks at a registered object. It succeeds once the eyes are on it, and Kei keeps looking while she walks or sits.
+        // When it falls behind her she looks ahead, and looks again once it is back in reach. A new request replaces this one.
+        public ActionResult LookAt(string id, string objectId)
+        {
+            var target = SceneObject.Find(objectId);
+            string refusal = Unfit(id);
+            if (refusal == null)
+            {
+                if (!gaze || !gaze.Ready) refusal = "MotionMissing";
+                else if (!target) refusal = "UnknownObject";
+                else if (motion && motion.Stage == SitStage.Seated && !gaze.CanReach(target.SightPoint)) refusal = "OutOfReach";
+            }
+            if (refusal != null) return new ActionResult(id, "look_at", objectId, ActionStatus.Rejected, refusal, Posture);
+            sight = target;
+            return BeginLook(id, "look_at", objectId);
+        }
+
+        public ActionResult LookAhead(string id)
+        {
+            string refusal = Unfit(id) ?? (sight ? null : "NotLooking");
+            if (refusal != null) return new ActionResult(id, "look_ahead", null, ActionStatus.Rejected, refusal, Posture);
+            sight = null;
+            return BeginLook(id, "look_ahead", null);
+        }
+
+        // Gives up a look that has not reached its target yet.
+        public bool CancelLook()
+        {
+            if (lookId == null || lookType != "look_at") return false;
+            StopLooking(ActionStatus.Cancelled, null);
+            return true;
+        }
+
+        private ActionResult BeginLook(string id, string kind, string target)
+        {
+            var replaced = lookId == null ? (ActionResult?)null :
+                new ActionResult(lookId, lookType, sightName, ActionStatus.Cancelled, "Replaced", Posture);
+            known.Add(id);
+            lookId = sightId = id;
+            lookType = kind;
+            sightName = target;
+            lookElapsed = 0f;
+            StopTurning();
+            turned = false;
+            gaze.LookAt(sight ? sight.SightPoint : (Vector3?)null);
+            var accepted = new ActionResult(id, kind, target, ActionStatus.Accepted, null, Posture);
+            if (replaced.HasValue) Completed?.Invoke(replaced.Value);
+            return accepted;
+        }
+
+        private void EndLook(ActionStatus status, string reason)
+        {
+            var result = new ActionResult(lookId, lookType, sightName, status, reason, Posture);
+            lookId = null;
+            StopTurning();
+            Completed?.Invoke(result);
+        }
+
+        // Looks ahead again and reports why, also when the look had already succeeded.
+        private void StopLooking(ActionStatus status, string reason)
+        {
+            bool held = !ReferenceEquals(sight, null);
+            sight = null;
+            if (gaze) gaze.LookAt(null);
+            if (lookId != null) EndLook(status, reason);
+            else if (held) Interrupted?.Invoke(new ActionResult(sightId, "look_at", sightName, ActionStatus.Failed, reason, Posture));
+        }
+
+        private void StopTurning()
+        {
+            bool stop = turning && walker.Active && walker.CommandId == lookCommand;
+            turning = false;
+            if (gaze) gaze.Leading = false;
+            if (stop) walker.Cancel();
+        }
+
+        private void UpdateLook()
+        {
+            if (!ReferenceEquals(sight, null) && !(sight && sight.isActiveAndEnabled)) StopLooking(ActionStatus.Failed, "ObjectGone");
+            if (sight) gaze.Follow(sight.SightPoint);
+            if (lookId == null) return;
+            if (!gaze.Ready) StopLooking(ActionStatus.Failed, "MotionMissing");
+            else if (lookType == "look_ahead" ? gaze.AtRest : gaze.OnTarget && !turning) EndLook(ActionStatus.Succeeded, null);
+            // Walking, sitting down and getting up change what is in reach. They always end.
+            else if (walker.Active || Busy || motion && motion.Stage != SitStage.Standing && motion.Stage != SitStage.Seated) lookElapsed = 0f;
+            else if ((lookElapsed += Time.deltaTime) > LookTime) StopLooking(ActionStatus.Failed, gaze.InReach ? "LookTimeout" : "OutOfReach");
+            else if (sight && !turned && Posture == Posture.Standing && !gaze.CanReach(sight.SightPoint) && Mathf.Abs(gaze.Yaw) > LeastTurn && walker.Turn(gaze.Yaw, true))
+            {
+                turning = turned = true;
+                lookCommand = walker.CommandId;
+                gaze.Leading = true;
+            }
+        }
+
+        private void TurnEnded(MoveResult result)
+        {
+            StopTurning();
+            // Kei was sent somewhere else. She may still have to turn when she is there.
+            if (result.Reason == "Replaced") turned = false;
+            else if (result.State == MoveState.Cancelled && lookId != null) StopLooking(ActionStatus.Cancelled, null);
+        }
+
         private bool Suits(Seat target)
         {
             return target.Misplaced == null && Mathf.Abs(target.Place.y - transform.position.y) <= LevelTolerance &&
@@ -141,13 +264,14 @@ namespace PersonalAI.Actions
             return Busy && !sitting && failure == null && walker.Cancel();
         }
 
-        private string Refusal(string id)
+        private string Refusal(string id) => Unfit(id) ?? (Busy ? "Busy" : null);
+
+        private string Unfit(string id)
         {
             if (!isActiveAndEnabled) return "Disabled";
             if (string.IsNullOrEmpty(id)) return "NoActionId";
             // The same request may arrive twice.
-            if (known.Contains(id)) return "RepeatedAction";
-            return Busy ? "Busy" : null;
+            return known.Contains(id) ? "RepeatedAction" : null;
         }
 
         private ActionResult Begin(string id, string kind, string target)
@@ -176,6 +300,7 @@ namespace PersonalAI.Actions
 
         private void Walked(MoveResult result)
         {
+            if (turning && result.CommandId == lookCommand) TurnEnded(result);
             if (!Busy || sitting || result.CommandId != command) return;
             string reason = failure;
             // The seat may have moved or gone since the walk began. Compare with where it is now, not with the walk's own goal.
@@ -204,6 +329,7 @@ namespace PersonalAI.Actions
 
         private void Update()
         {
+            UpdateLook();
             if (!sitting) return;
             if (motion.Stage == SitStage.Standing) Stood();
             else if (motion.Stage == SitStage.Seated) Seated();

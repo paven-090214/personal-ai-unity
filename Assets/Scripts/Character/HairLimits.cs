@@ -10,10 +10,12 @@ namespace PersonalAI.Character
     {
         private readonly Dictionary<Transform, Quaternion> rest = new Dictionary<Transform, Quaternion>();
         private Vrm10Instance vrm;
+        private GazeMotion gaze;
 
         private void OnEnable()
         {
             vrm = GetComponent<Vrm10Instance>();
+            gaze = GetComponent<GazeMotion>();
             foreach (var chain in vrm.SpringBone.Springs)
             {
                 if (!chain.Name.StartsWith("hair_")) continue;
@@ -24,6 +26,7 @@ namespace PersonalAI.Character
 
         private void LateUpdate()
         {
+            bool nodding = gaze && !gaze.AtRest;
             foreach (var chain in vrm.SpringBone.Springs)
             {
                 if (!chain.Name.StartsWith("hair_")) continue;
@@ -31,6 +34,12 @@ namespace PersonalAI.Character
                 {
                     var bone = chain.Joints[i].transform;
                     if (!rest.TryGetValue(bone, out var initial)) continue;
+                    // Looking down must not lift the long hair with the head. Only the fringe goes along.
+                    if (nodding && i == 0 && chain.Name != "hair_front")
+                    {
+                        var parent = bone.parent.rotation;
+                        initial = Quaternion.Inverse(parent) * Quaternion.Inverse(gaze.Nod) * parent * initial;
+                    }
                     float limit = chain.Name == "hair_front" ? 8f : i == 0 ? 13f : 12f + i;
                     float angle = Quaternion.Angle(initial, bone.localRotation);
                     float softStart = limit * 0.75f;
