@@ -12,7 +12,7 @@ using UnityEngine.TestTools;
 
 namespace PersonalAI.Tests
 {
-    // Looking at things, with four bare bones instead of a model. How natural it looks is checked separately.
+    // Looking at things, with a few bare bones instead of a model. How natural it looks is checked separately.
     public sealed class LookTests : WalkingRoom
     {
         private readonly List<ActionResult> outcomes = new List<ActionResult>();
@@ -20,6 +20,8 @@ namespace PersonalAI.Tests
         private ActionExecutor executor;
         private GazeMotion gaze;
         private ShownPose shown;
+        private Eyeballs eyes;
+        private Blinking blinking;
 
         protected override void Prepare(GameObject actor, GameObject model)
         {
@@ -49,6 +51,17 @@ namespace PersonalAI.Tests
                 pose.bones.Add(bone);
                 parent = bone;
             }
+            eyes = model.AddComponent<Eyeballs>();
+            eyes.gaze = gaze;
+            foreach (string name in new[] { "leftEye", "rightEye" })
+            {
+                var bone = new GameObject(name).transform;
+                bone.SetParent(parent, false);
+                bone.localPosition = new Vector3(name == "leftEye" ? -0.03f : 0.03f, 0.06f, 0.05f);
+                fields.FindProperty(name).objectReferenceValue = bone;
+                eyes.bones.Add(bone);
+            }
+            blinking = model.AddComponent<Blinking>();
             shown = model.AddComponent<ShownPose>();
             shown.bone = parent;
             fields.ApplyModifiedPropertiesWithoutUndo();
@@ -122,18 +135,20 @@ namespace PersonalAI.Tests
             yield return null;
             float heading = walker.Heading;
             var place = walker.Position;
-            Around("near", 5f);
+            Around("near", 3f);
             Around("side", 90f);
             Around("low", 0f, -55f);
             executor.LookAt("a", "near");
             yield return Looked();
             yield return Wait(1f);
-            Assert.Less(Mathf.Abs(HeadYaw), 2f, "The eyes alone are enough.");
+            Assert.Less(Mathf.Abs(HeadYaw), 1.5f, "The eyes do most of it.");
             executor.LookAt("b", "side");
             yield return Looked();
             yield return Wait(1f);
-            Assert.That(HeadYaw, Is.InRange(75f, 90f));
+            // The eyeballs turn by four degrees at most, so the head has to do the rest.
+            Assert.That(HeadYaw, Is.InRange(86f, 90f));
             Assert.IsTrue(gaze.OnTarget);
+            Assert.Less(gaze.Miss, 0.5f);
             executor.LookAt("c", "low");
             yield return Looked();
             Assert.IsTrue(outcomes.All(o => o.Status == ActionStatus.Succeeded && o.Type == "look_at"));
@@ -195,13 +210,16 @@ namespace PersonalAI.Tests
             Assert.Less(aside, 0.02f);
             yield return Wait(1f);
             // It stays what she looks at, but it does not turn her round by itself.
-            Assert.AreSame(post, executor.LookingAt);
+            Assert.AreSame(post, executor.LookTarget);
+            Assert.IsNull(executor.LookingAt, "She looks ahead now.");
+            Assert.AreEqual(LookState.OutOfReach, executor.LookState);
             Assert.IsFalse(gaze.InReach);
             Assert.Less(Mathf.Abs(HeadYaw), 0.1f);
             Assert.AreEqual(1, outcomes.Count);
             walker.Turn(180f, true);
             yield return Wait(4f);
-            Assert.IsTrue(gaze.OnTarget);
+            Assert.AreSame(post, executor.LookingAt);
+            Assert.AreEqual(LookState.OnTarget, executor.LookState);
         }
 
         [UnityTest, Timeout(60000)]
@@ -216,7 +234,7 @@ namespace PersonalAI.Tests
             float end = Time.time + 25f;
             while (executor.Busy && Time.time < end) yield return null;
             Assert.AreEqual(Posture.Sitting, executor.Posture);
-            Assert.AreSame(side, executor.LookingAt);
+            Assert.AreSame(side, executor.LookTarget);
             yield return Wait(1.5f);
             Assert.IsTrue(gaze.OnTarget);
             var place = walker.Position;
@@ -224,6 +242,7 @@ namespace PersonalAI.Tests
             Assert.AreEqual(ActionStatus.Rejected, answer.Status);
             Assert.AreEqual("OutOfReach", answer.Reason);
             Assert.AreSame(side, executor.LookingAt);
+            Assert.AreSame(side, executor.LookTarget);
             Assert.AreEqual(place, walker.Position);
             Assert.AreEqual(ActionStatus.Accepted, executor.Stand("e").Status);
         }
@@ -255,7 +274,71 @@ namespace PersonalAI.Tests
             walker.Cancel();
             yield return Looked();
             Assert.AreEqual(ActionStatus.Cancelled, outcomes.Single().Status);
+            Assert.IsNull(executor.LookTarget);
+            Assert.AreEqual(LookState.Ahead, executor.LookState);
+        }
+
+        // The head gets as close as it can, but the eyes stay behind.
+        [UnityTest]
+        public IEnumerator DoesNotSucceedWhenTheEyesMiss()
+        {
+            yield return null;
+            eyes.offset = 8f;
+            Around("side", 60f);
+            executor.LookAt("a", "side");
+            yield return Wait(3f);
+            Assert.IsEmpty(outcomes);
+            Assert.AreEqual(LookState.Moving, executor.LookState);
             Assert.IsNull(executor.LookingAt);
+            Assert.Greater(gaze.Miss, 6f);
+            yield return Looked();
+            Assert.AreEqual(ActionStatus.Failed, outcomes.Single().Status);
+            Assert.AreEqual("LookTimeout", outcomes.Single().Reason);
+        }
+
+        // One walk after the other, and the thing always stays right above her.
+        [UnityTest, Timeout(90000)]
+        public IEnumerator EndsAlthoughOtherActionsGoOn()
+        {
+            yield return null;
+            Around("above", 0f, 80f).transform.SetParent(walker.transform, true);
+            float begun = Time.time;
+            executor.LookAt("a", "above");
+            for (int i = 0; executor.CurrentLook != null && Time.time < begun + 45f; i++)
+            {
+                if (!walker.Active) walker.MoveTo(new Vector3(0f, 0f, i % 2 == 0 ? 4f : -4f));
+                yield return null;
+            }
+            Assert.AreEqual(ActionStatus.Failed, outcomes.Single().Status);
+            Assert.AreEqual("WaitTimeout", outcomes.Single().Reason);
+            Assert.That(Time.time - begun, Is.InRange(29f, 31f));
+            Assert.IsNull(executor.LookTarget);
+            Assert.IsTrue(walker.Active, "The walk goes on.");
+        }
+
+        [UnityTest, Timeout(60000)]
+        public IEnumerator BlinksNowAndThenAndWhenLookingElsewhere()
+        {
+            yield return null;
+            float shut = 0f, last = 0f, end = Time.time + 20f;
+            var pauses = new List<float>();
+            while (Time.time < end)
+            {
+                yield return null;
+                if (blinking.Closed > 0.9f && Time.time - shut > 0.1f) pauses.Add(Time.time - shut);
+                if (blinking.Closed > 0.9f) shut = Time.time;
+                Assert.Less(Mathf.Abs(blinking.Closed - last), 0.5f, "The lids do not jump.");
+                last = blinking.Closed;
+            }
+            Assert.That(pauses.Count, Is.InRange(3, 25));
+            Assert.Less(pauses.Max(), 7.5f);
+            // Not in the middle of a blink or right after one.
+            while (Time.time - shut < 1f || blinking.Closed > 0f) yield return null;
+            Around("side", 70f);
+            executor.LookAt("a", "side");
+            float asked = Time.time;
+            while (blinking.Closed < 0.9f && Time.time < asked + 1f) yield return null;
+            Assert.Less(Time.time - asked, 0.2f);
         }
 
         [UnityTest]
@@ -348,6 +431,21 @@ namespace PersonalAI.Tests
         private void Update()
         {
             foreach (var bone in bones) bone.localRotation = Quaternion.identity;
+        }
+    }
+
+    // Stands in for the VRM, which turns the eyeballs after the head and no further than the model allows.
+    [DefaultExecutionOrder(11000)]
+    public sealed class Eyeballs : MonoBehaviour
+    {
+        public GazeMotion gaze;
+        public List<Transform> bones = new List<Transform>();
+        public float offset;
+        private void LateUpdate()
+        {
+            var turn = gaze.EyeTurn;
+            foreach (var bone in bones)
+                bone.localRotation = Quaternion.Euler(-Mathf.Clamp(turn.y, -3f, 3f), Mathf.Clamp(turn.x, -4f, 4f) - offset, 0f);
         }
     }
 

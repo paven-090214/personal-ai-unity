@@ -34,7 +34,6 @@ namespace PersonalAI.Diagnostics
         // Looks at the hips from the side and shows how the skin lies on the seat.
         private const int ContactView = 4;
         private SeatContact contact;
-        private GazeMotion gaze;
         private int view;
         private GUIStyle button;
         private GUIStyle label;
@@ -55,7 +54,6 @@ namespace PersonalAI.Diagnostics
                 foreach (var item in SceneObject.All)
                     if (!(item is Seat)) sights.Add(item);
             }
-            gaze = actor.GetComponent<GazeMotion>();
             fixedMask = viewCamera.cullingMask;
             fixedSize = viewCamera.orthographicSize;
             fixedClear = viewCamera.clearFlags;
@@ -200,13 +198,20 @@ namespace PersonalAI.Diagnostics
             {
                 null or "Replaced" or "NotLooking" => null,
                 "OutOfReach" => "볼 수 없음 · 고개가 닿지 않는 방향",
+                "LookTimeout" => "볼 수 없음 · 눈이 대상에 닿지 않음",
+                "WaitTimeout" => "그만둠 · 다른 행동을 하느라 보지 못함",
                 "ObjectGone" => "그만 봄 · 대상이 없어짐",
                 "MotionMissing" => "볼 수 없음 · 시선 제어가 없음",
                 _ => "볼 수 없음 · " + lookProblem
             };
             if (problem != null) return problem;
-            if (!actions.LookingAt) return "시선 · 앞";
-            return $"시선 · {actions.LookingAt.Label}" + (actions.CurrentLook != null ? "(으)로 옮기는 중" : gaze && !gaze.InReach ? " (지금은 뒤쪽이라 앞을 봄)" : "");
+            if (!actions.LookTarget) return "시선 · 앞";
+            return $"시선 · {actions.LookTarget.Label}" + actions.LookState switch
+            {
+                LookState.Moving => "(으)로 옮기는 중",
+                LookState.OutOfReach => " (지금은 뒤쪽이라 앞을 봄)",
+                _ => ""
+            };
         }
 
         private string ContactText()

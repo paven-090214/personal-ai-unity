@@ -17,21 +17,27 @@ namespace PersonalAI.Character
             public float head, torso;
         }
 
-        // The eyes take the first few degrees alone and then stay a little ahead of the head.
-        private const float EyeRange = 12f, TorsoFrom = 30f, TorsoShare = 0.4f;
-        private const float HeadUp = 30f, HeadDown = 40f, TorsoDown = 15f;
+        // The eyes take the first few degrees alone and then stay a little ahead of the head, at this share of their range.
+        private const float EyeRest = 0.75f, TorsoFrom = 30f, TorsoShare = 0.4f;
+        private const float HeadUp = 36f, HeadDown = 46f, TorsoDown = 15f;
         // Past its range a point is dropped. It has to come back this much further before Kei looks again.
         private const float Slack = 6f;
         // Straight behind her, both ways are equally far. Keep to the one already taken.
         private const float KeepSide = 150f;
         private const float EyeTime = 0.04f, HeadTime = 0.2f, TorsoTime = 0.3f, HeadSpeed = 190f, TorsoSpeed = 100f;
-        private const float Tolerance = 4f, Still = 0.02f;
+        // Degrees between the eyes and the point. Once on it they may drift a little, so the answer does not flicker.
+        private const float Tolerance = 4f, Drift = 6f, Still = 0.02f;
+        // A jump of the eyes that people usually hide behind a blink.
+        private const float LargeShift = 20f;
         private static readonly Vector3 EyeOffset = new Vector3(0f, 0.06f, 0f);
 
-        [SerializeField] private Range standing = new Range { head = 60f, torso = 25f };
-        [SerializeField] private Range walking = new Range { head = 52f, torso = 8f };
-        [SerializeField] private Range seated = new Range { head = 58f, torso = 12f };
-        [SerializeField, Tooltip("The avatar's bones are used when empty.")] private Transform head, neck, chest, spine;
+        [SerializeField] private Range standing = new Range { head = 66f, torso = 25f };
+        [SerializeField] private Range walking = new Range { head = 58f, torso = 8f };
+        [SerializeField] private Range seated = new Range { head = 64f, torso = 12f };
+        [SerializeField, Tooltip("The avatar's bones are used when empty.")] private Transform head, neck, chest, spine, leftEye, rightEye;
+        // How far the eyeballs really turn sideways, up and down. The model decides, and the head does the rest.
+        [SerializeField, Tooltip("Sideways, up and down in degrees. Only used without a VRM.")] private Vector3 eyeRange = new Vector3(4f, 3f, 3f);
+        private Vector3 eyeInput;
         private Transform body;
         private OfficeLocomotion walker;
         private SitMotion sitting;
@@ -41,7 +47,9 @@ namespace PersonalAI.Character
         private Vector3 eyes;
         // Yaw and pitch added to the pose of the clip. The head's include those of the upper body.
         private Vector2 torsoTurn, headTurn, eyeTurn, torsoSpeed, headSpeed, eyeSpeed;
-        private bool following;
+        private bool following, aimed;
+        // Where the eyes looked in the last finished picture.
+        private Vector3 sight;
         private float side;
 
         // The point to look at, in world space. Null lets Kei look where the body faces.
@@ -52,8 +60,13 @@ namespace PersonalAI.Character
         // Degrees from where the body faces to the point, clockwise.
         public float Yaw { get; private set; }
         public bool InReach { get; private set; }
-        // Whether eyes and head together point at it.
+        // Whether the eyes of the finished picture point at it, and by how many degrees they miss it.
         public bool OnTarget { get; private set; }
+        public float Miss { get; private set; }
+        // How far the eyes are asked to turn in the head.
+        public Vector2 EyeTurn => eyeTurn;
+        // The eyes begin a large jump to something else.
+        public event Action Shifted;
         // Whether nothing is added to the pose any more.
         public bool AtRest { get; private set; } = true;
         // How far this has raised or lowered the head, in world space. Long hair keeps hanging down meanwhile.
@@ -72,17 +85,35 @@ namespace PersonalAI.Character
                 neck = animator.GetBoneTransform(HumanBodyBones.Neck);
                 chest = animator.GetBoneTransform(HumanBodyBones.Chest);
                 spine = animator.GetBoneTransform(HumanBodyBones.Spine);
+                leftEye = animator.GetBoneTransform(HumanBodyBones.LeftEye);
+                rightEye = animator.GetBoneTransform(HumanBodyBones.RightEye);
             }
             if (!head) return;
+            FindEyeRange();
+            gameObject.AddComponent<SightLine>().Begin(this, body, head, leftEye, rightEye);
             // The model still has its rest pose here.
             facing = Quaternion.Inverse(head.rotation) * body.rotation;
             eyes = body.InverseTransformPoint(Eyes);
         }
 
+        private void FindEyeRange()
+        {
+            if (!leftEye && !rightEye) eyeRange = Vector3.zero;
+            else if (vrm && vrm.Vrm)
+            {
+                var look = vrm.Vrm.LookAt;
+                eyeInput = new Vector3(look.HorizontalOuter.CurveXRangeDegree, look.VerticalUp.CurveXRangeDegree, look.VerticalDown.CurveXRangeDegree);
+                // A model that looks around with face shapes has no eyeballs that turn.
+                eyeRange = look.LookAtType != UniGLTF.Extensions.VRMC_vrm.LookAtType.bone ? Vector3.zero :
+                    new Vector3(Mathf.Min(look.HorizontalOuter.CurveYRangeDegree, look.HorizontalInner.CurveYRangeDegree),
+                        look.VerticalUp.CurveYRangeDegree, look.VerticalDown.CurveYRangeDegree);
+            }
+        }
+
         private void OnDisable()
         {
             torsoTurn = headTurn = eyeTurn = torsoSpeed = headSpeed = eyeSpeed = Vector2.zero;
-            following = OnTarget = false;
+            following = aimed = OnTarget = false;
             AtRest = true;
             Nod = Quaternion.identity;
             Look(Vector2.zero);
@@ -96,7 +127,7 @@ namespace PersonalAI.Character
         {
             Target = point;
             // What the eyes were on before does not count.
-            OnTarget = false;
+            aimed = OnTarget = false;
         }
 
         // The same thing has moved.
@@ -108,8 +139,8 @@ namespace PersonalAI.Character
         private bool Within(Vector2 angles, float slack)
         {
             var limit = Limit;
-            return Mathf.Abs(angles.x) <= EyeRange + limit.head + limit.torso + slack &&
-                angles.y <= EyeRange + HeadUp + slack && -angles.y <= EyeRange + HeadDown + TorsoDown + slack;
+            return Mathf.Abs(angles.x) <= eyeRange.x + limit.head + limit.torso + slack &&
+                angles.y <= eyeRange.y + HeadUp + slack && -angles.y <= eyeRange.z + HeadDown + TorsoDown + slack;
         }
 
         // Yaw and pitch from where the body faces. Up and clockwise are positive.
@@ -124,10 +155,10 @@ namespace PersonalAI.Character
         private static Quaternion Turned(Vector2 angles) => Quaternion.Euler(-angles.y, angles.x, 0f);
 
         // Splits an angle. The head's share includes that of the upper body.
-        private static void Share(float angle, float headLimit, float torsoLimit, out float headShare, out float torsoShare)
+        private static void Share(float angle, float eyeLimit, float headLimit, float torsoLimit, out float headShare, out float torsoShare)
         {
-            float size = Mathf.Abs(angle);
-            size -= EyeRange * (1f - Mathf.Exp(-size / EyeRange));
+            float size = Mathf.Abs(angle), alone = eyeLimit * EyeRest;
+            if (alone > 0f) size -= alone * (1f - Mathf.Exp(-size / alone));
             float torso = Mathf.Clamp((size - TorsoFrom) * TorsoShare, 0f, torsoLimit);
             // Near its limit the head leaves the rest to the upper body.
             torso = Mathf.Clamp(size - headLimit, torso, torsoLimit);
@@ -151,13 +182,21 @@ namespace PersonalAI.Character
                 if (Mathf.Abs(aim.x) > KeepSide && side * aim.x < 0f) aim.x += side * 360f;
                 else side = Mathf.Sign(aim.x);
                 InReach = Within(aim, following ? Slack : 0f);
+                bool lost = following && !InReach && !Leading;
                 following = InReach || Leading;
+                if (lost) Shift(body.forward);
+                // The first frame in which Kei turns to it. That may be long after she was asked to.
+                else if (following && !aimed) Shift(Target.Value - Eyes);
+                aimed = following;
             }
-            else InReach = following = false;
+            else
+            {
+                if (following) Shift(body.forward);
+                InReach = following = aimed = false;
+            }
             Yaw = aim.x;
             if (!following && AtRest)
             {
-                OnTarget = false;
                 eyes = body.InverseTransformPoint(Eyes);
                 return;
             }
@@ -169,9 +208,9 @@ namespace PersonalAI.Character
             Vector2 torsoGoal = Vector2.zero, headGoal = Vector2.zero;
             if (following)
             {
-                Share(aim.x, limit.head, limit.torso, out headGoal.x, out torsoGoal.x);
+                Share(aim.x, eyeRange.x, limit.head, limit.torso, out headGoal.x, out torsoGoal.x);
                 bool down = aim.y < 0f;
-                Share(aim.y, down ? HeadDown : HeadUp, down ? TorsoDown : 0f, out headGoal.y, out torsoGoal.y);
+                Share(aim.y, down ? eyeRange.z : eyeRange.y, down ? HeadDown : HeadUp, down ? TorsoDown : 0f, out headGoal.y, out torsoGoal.y);
                 headGoal -= pose;
             }
             torsoTurn = Damp(torsoTurn, torsoGoal, ref torsoSpeed, TorsoTime, TorsoSpeed);
@@ -196,10 +235,9 @@ namespace PersonalAI.Character
             if (following)
             {
                 left = Angles(Quaternion.Inverse(faced) * (Target.Value - Eyes));
-                left = new Vector2(Mathf.Clamp(left.x, -EyeRange, EyeRange), Mathf.Clamp(left.y, -EyeRange, EyeRange));
+                left = new Vector2(Mathf.Clamp(left.x, -eyeRange.x, eyeRange.x), Mathf.Clamp(left.y, -eyeRange.z, eyeRange.y));
             }
             eyeTurn = Damp(eyeTurn, left, ref eyeSpeed, EyeTime, 600f);
-            OnTarget = following && Vector3.Angle(faced * Turned(eyeTurn) * Vector3.forward, Target.Value - Eyes) < Tolerance;
             AtRest = !following && Mathf.Max(torsoTurn.magnitude, headTurn.magnitude, eyeTurn.magnitude) < Still;
             if (AtRest)
             {
@@ -209,10 +247,25 @@ namespace PersonalAI.Character
             Look(eyeTurn);
         }
 
-        // The model's own setting decides how far the eyeballs turn at the end of their range.
+        private void Shift(Vector3 towards)
+        {
+            if (Vector3.Angle(sight, towards) > LargeShift) Shifted?.Invoke();
+        }
+
+        // What counts is where the eyes point after the model has moved them, not what was asked of them.
+        internal void Judge(Vector3 direction)
+        {
+            sight = direction;
+            Miss = Target.HasValue && head ? Vector3.Angle(direction, Target.Value - Eyes) : 0f;
+            OnTarget = isActiveAndEnabled && following && Miss < (OnTarget ? Drift : Tolerance);
+        }
+
+        // The eyeballs reach the end of their range where the model's own setting ends.
         private void Look(Vector2 angles)
         {
-            if (vrm && vrm.isActiveAndEnabled && vrm.Vrm) vrm.Runtime.LookAt.SetYawPitchManually(angles.x / EyeRange * 90f, angles.y / EyeRange * 90f);
+            if (!vrm || !vrm.isActiveAndEnabled || !vrm.Vrm || eyeRange.x <= 0f) return;
+            float up = angles.y > 0f ? angles.y / eyeRange.y * eyeInput.y : angles.y / eyeRange.z * eyeInput.z;
+            vrm.Runtime.LookAt.SetYawPitchManually(angles.x / eyeRange.x * eyeInput.x, up);
         }
     }
 }

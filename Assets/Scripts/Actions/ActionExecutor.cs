@@ -8,6 +8,8 @@ namespace PersonalAI.Actions
 {
     public enum ActionStatus { Accepted, Rejected, Succeeded, Failed, Cancelled }
     public enum Posture { Standing, Sitting }
+    // What the eyes do about the thing Kei was told to look at. Hidden is for something behind furniture and is not found out yet.
+    public enum LookState { Ahead, Moving, OnTarget, OutOfReach, Hidden }
 
     // The answer to a request, and later its outcome. A rejected request never starts and has no outcome.
     public readonly struct ActionResult
@@ -56,13 +58,15 @@ namespace PersonalAI.Actions
 
         // Seconds in which the eyes should be on their target, once nothing keeps Kei from facing it.
         private const float LookTime = 5f;
+        // Seconds for all of it, with the waiting for other actions. Enough to cross the room and sit down.
+        private const float LookLimit = 30f;
         // Something too high or too low does not come into reach by turning.
         private const float LeastTurn = 30f;
         private GazeMotion gaze;
         private SceneObject sight;
         // The request to look or to look ahead again that has no outcome yet, and the one that chose what Kei looks at.
         private string lookId, lookType, sightId, sightName;
-        private float lookElapsed;
+        private float lookElapsed, lookWaited;
         // The turn on the spot towards something behind Kei.
         private int lookCommand;
         private bool turning, turned;
@@ -75,8 +79,12 @@ namespace PersonalAI.Actions
         public bool Busy => actionId != null || lost != null;
         public string CurrentAction => actionId;
         public string CurrentLook => lookId;
-        // What Kei looks at whenever it is in reach. Null when she looks ahead.
-        public SceneObject LookingAt => sight;
+        // What Kei was told to look at. She keeps to it while it is out of reach. Null when she looks ahead.
+        public SceneObject LookTarget => sight;
+        // What her eyes really are on now, or null.
+        public SceneObject LookingAt => sight && gaze.OnTarget ? sight : null;
+        public LookState LookState => !sight ? LookState.Ahead : gaze.OnTarget ? LookState.OnTarget :
+            gaze.InReach || turning ? LookState.Moving : LookState.OutOfReach;
         // The seat Kei is on or on her way to.
         public Seat Seat => seat;
 
@@ -182,7 +190,7 @@ namespace PersonalAI.Actions
             lookId = sightId = id;
             lookType = kind;
             sightName = target;
-            lookElapsed = 0f;
+            lookElapsed = lookWaited = 0f;
             StopTurning();
             turned = false;
             gaze.LookAt(sight ? sight.SightPoint : (Vector3?)null);
@@ -224,7 +232,9 @@ namespace PersonalAI.Actions
             if (lookId == null) return;
             if (!gaze.Ready) StopLooking(ActionStatus.Failed, "MotionMissing");
             else if (lookType == "look_ahead" ? gaze.AtRest : gaze.OnTarget && !turning) EndLook(ActionStatus.Succeeded, null);
-            // Walking, sitting down and getting up change what is in reach. They always end.
+            // One action after the other could keep Kei from it for ever.
+            else if ((lookWaited += Time.deltaTime) > LookLimit) StopLooking(ActionStatus.Failed, gaze.InReach ? "LookTimeout" : "WaitTimeout");
+            // Walking, sitting down and getting up change what is in reach.
             else if (walker.Active || Busy || motion && motion.Stage != SitStage.Standing && motion.Stage != SitStage.Seated) lookElapsed = 0f;
             else if ((lookElapsed += Time.deltaTime) > LookTime) StopLooking(ActionStatus.Failed, gaze.InReach ? "LookTimeout" : "OutOfReach");
             else if (sight && !turned && Posture == Posture.Standing && !gaze.CanReach(sight.SightPoint) && Mathf.Abs(gaze.Yaw) > LeastTurn && walker.Turn(gaze.Yaw, true))
