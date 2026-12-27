@@ -19,6 +19,7 @@ namespace PersonalAI.Tests
         private OfficeLocomotion walker;
         private BoxCollider block;
         private AnimatorController controller;
+        private WalkTurnSet clips;
 
         [SetUp]
         public void SetUp()
@@ -47,7 +48,7 @@ namespace PersonalAI.Tests
             walker = model.AddComponent<OfficeLocomotion>();
             var settings = new SerializedObject(walker);
             settings.FindProperty("controller").objectReferenceValue = controller = Controller();
-            settings.FindProperty("clips").objectReferenceValue = Clips();
+            settings.FindProperty("clips").objectReferenceValue = clips = Clips();
             settings.ApplyModifiedPropertiesWithoutUndo();
             walker.Completed += results.Add;
             actor.SetActive(true);
@@ -85,7 +86,35 @@ namespace PersonalAI.Tests
             machine.AddState("Stand").motion = Clip(0f);
             machine.AddState("Casual").motion = Clip(0.93f);
             machine.AddState("Arc").motion = Clip(0.5f, 90f, 2f);
+            // Last steps between half a metre and one and a half.
+            controller.AddParameter("Travel", AnimatorControllerParameterType.Float);
+            controller.AddParameter("Angle", AnimatorControllerParameterType.Float);
+            var last = new BlendTree { blendParameter = "Travel", useAutomaticThresholds = false };
+            created.Add(last);
+            last.AddChild(Clip(0.25f, 0f, 2f, false), 0.5f);
+            last.AddChild(Clip(0.75f, 0f, 2f, false), 1.5f);
+            machine.AddState("Last").motion = last;
             return controller;
+        }
+
+        // Walks end with a stop clip only in the tests that ask for it.
+        private void UseLastSteps()
+        {
+            clips.steps = new[] { new WalkTurnSet.Step { state = "Last", walkIn = 0f, shortest = 0.5f, natural = 0.9f, longest = 1.5f } };
+        }
+
+        private IEnumerator WalkIntoLastSteps(Vector3 target)
+        {
+            Assert.IsTrue(walker.MoveTo(target));
+            float end = Time.time + 20f;
+            var animator = walker.GetComponent<Animator>();
+            while (!animator.GetCurrentAnimatorStateInfo(0).IsName("Last"))
+            {
+                Assert.Less(Time.time, end, "The last steps did not begin in time.");
+                yield return null;
+            }
+            yield return Wait(0.4f);
+            Assert.AreEqual(MoveState.Moving, walker.State);
         }
 
         // One quarter turn that travels forwards. Starts and stops use the plain fades.
@@ -106,7 +135,7 @@ namespace PersonalAI.Tests
         }
 
         // Root motion at a constant speed, curving when an angle is given.
-        private AnimationClip Clip(float speed, float angle = 0f, float length = 1f)
+        private AnimationClip Clip(float speed, float angle = 0f, float length = 1f, bool loop = true)
         {
             var clip = new AnimationClip();
             created.Add(clip);
@@ -133,7 +162,7 @@ namespace PersonalAI.Tests
             clip.SetCurve("", typeof(Animator), "MotionQ.y", y);
             clip.SetCurve("", typeof(Animator), "MotionQ.w", w);
             var settings = AnimationUtility.GetAnimationClipSettings(clip);
-            settings.loopTime = angle == 0f;
+            settings.loopTime = loop && angle == 0f;
             AnimationUtility.SetAnimationClipSettings(clip, settings);
             return clip;
         }
@@ -333,6 +362,58 @@ namespace PersonalAI.Tests
             Assert.That(Vector3.Distance(last.ResolvedTarget, target), Is.InRange(0.03f, 0.1f));
             Assert.Less(Vector3.Distance(last.FinalPosition, last.ResolvedTarget), 0.035f);
             Assert.AreEqual(walker.Position, last.FinalPosition);
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator NewTargetInTheLastStepsSurvivesARebuild()
+        {
+            yield return null;
+            UseLastSteps();
+            yield return WalkIntoLastSteps(Vector3.zero);
+            var target = new Vector3(2f, 0f, 2f);
+            Assert.IsTrue(walker.MoveTo(target));
+            surface.Rebuild();
+            Assert.AreEqual(MoveState.Turning, walker.State);
+            yield return Finish();
+            Assert.AreEqual(2, results.Count);
+            Assert.AreEqual("Replaced", results[0].Reason);
+            Assert.AreEqual(MoveState.Arrived, results[1].State);
+            Assert.Less(Vector3.Distance(walker.Position, target), 0.035f);
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator AnEarlierTurnDoesNotInterruptTheLastSteps()
+        {
+            yield return null;
+            UseLastSteps();
+            var turned = walker.Position;
+            walker.Turn(90f);
+            yield return Finish();
+            yield return WalkIntoLastSteps(new Vector3(0f, 0f, 3f));
+            walker.MoveTo(new Vector3(3f, 0f, 3f));
+            // Between Kei and the place of that turn, but behind the steps still to take.
+            block.transform.position = Vector3.Lerp(turned, walker.Position, 0.5f) + Vector3.up * 0.5f;
+            surface.Rebuild();
+            Assert.AreEqual(MoveState.Turning, walker.State);
+            yield return Finish();
+            Assert.AreEqual(MoveState.Arrived, walker.State);
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator FurnitureAheadInterruptsTheReplacedLastSteps()
+        {
+            yield return null;
+            UseLastSteps();
+            yield return WalkIntoLastSteps(Vector3.zero);
+            var target = new Vector3(3f, 0f, -1f);
+            walker.MoveTo(target);
+            // Leaves 10 cm of free floor, less than the steps still cover.
+            block.transform.position = walker.Position + new Vector3(0f, 0.5f, 0.98f);
+            surface.Rebuild();
+            Assert.AreEqual(MoveState.Stopping, walker.State);
+            yield return Finish();
+            Assert.AreEqual(MoveState.Arrived, walker.State);
+            Assert.Less(Vector3.Distance(walker.Position, target), 0.035f);
         }
 
         [UnityTest, Timeout(30000)]

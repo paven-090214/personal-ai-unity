@@ -151,6 +151,8 @@ namespace PersonalAI.Character
         {
             if (walkTurn.Complete) return true;
             var from = Position;
+            // A new goal arrived during the last steps. They finish straight ahead, not along a turn.
+            if (turnPath == null) return WalkRoute.Clear(from, from + motor.transform.forward * Mathf.Max(0f, travel - covered));
             for (int i = Mathf.CeilToInt(walkTurn.Elapsed / 0.1f); i < turnPath.Length; i++)
             {
                 var next = turnStart.position + turnStart.rotation * turnPath[i];
@@ -388,6 +390,7 @@ namespace PersonalAI.Character
             walking = false;
             upcoming = null;
             step = chosen;
+            turnPath = null;
             travel = Mathf.Clamp(length, chosen.shortest, chosen.longest);
             covered = 0f;
             blocked = 0f;
@@ -819,6 +822,7 @@ namespace PersonalAI.Character
                 return;
             }
             step = step.normalized * reach;
+            covered += reach;
             Advance(Position + step, motor.transform.rotation * animator.deltaRotation);
         }
 
