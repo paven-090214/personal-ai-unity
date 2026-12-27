@@ -16,6 +16,7 @@ namespace PersonalAI.Interactions
         [Tooltip("Where the palm lies on the surface. Z is the way the fingers point, Y the back of the hand.")] public Transform palm;
         public GripHand hand;
         [Range(0f, 180f), Tooltip("How far it can be turned to either side round something upright. 180: from everywhere.")] public float spread;
+        [Range(0f, 60f), Tooltip("How far the hand may slope down towards the fingers, for an arm that comes from above.")] public float slope;
         [Range(0f, 15f), Tooltip("Degrees by which the near edge comes up, so that the thumb fits below something flat.")] public float tilt;
         [Tooltip("Where the other hand helps. Empty: one hand is enough.")] public Transform helper;
     }
@@ -95,6 +96,13 @@ namespace PersonalAI.Interactions
         public float Extent(Vector3 direction)
         {
             return round ? size.x * 0.5f : Mathf.Abs(direction.x) * size.x * 0.5f + Mathf.Abs(direction.z) * size.z * 0.5f;
+        }
+
+        // How far it reaches past the palm, the way the fingers point. The palm is seen from the foot.
+        public float Hang(Pose palm)
+        {
+            var fingers = palm.rotation * Vector3.forward;
+            return Mathf.Max(0f, Extent(fingers) - Vector3.Dot(palm.position, fingers));
         }
 
         // Reserved while somebody is on the way, held from the moment the hand closes.

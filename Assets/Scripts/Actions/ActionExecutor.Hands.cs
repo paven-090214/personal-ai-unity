@@ -15,8 +15,13 @@ namespace PersonalAI.Actions
         private RestPlace place;
         // Where the thing or the place was when Kei set off.
         private Pose noted;
-        // Between the first movement of the hands and the end.
-        private bool handling;
+        // Kei has stopped walking, her hands are at work, and they have the body for themselves.
+        private bool arrived, handling, settled;
+        // She gave up because she was told to, not because something went wrong.
+        private bool stopped;
+        private ReachPlan reach;
+        // From here on Kei looks at what she is going to use, in metres.
+        private const float NoticeDistance = 2.2f;
         // The action that brought the thing into her hands.
         private string holdId, holdName;
 
@@ -89,7 +94,9 @@ namespace PersonalAI.Actions
         private void Approach(ReachPlan plan)
         {
             noted = Now;
-            walker.MoveTo(plan.Stand, plan.Heading);
+            reach = plan;
+            arrived = handling = settled = stopped = false;
+            walker.Approach(plan.Stand, plan.Heading);
             command = walker.CommandId;
         }
 
@@ -105,64 +112,73 @@ namespace PersonalAI.Actions
                 type == "place" ? "PlaceMoved" : "ObjectMoved";
         }
 
+        private bool GivenUp => failure != null || stopped;
+
         private void ArrivedAtThing(MoveResult result)
         {
-            string reason = failure;
-            if (reason == null && result.State == MoveState.Cancelled)
-            {
-                EndHands(ActionStatus.Cancelled, result.Reason);
-                return;
-            }
-            if (reason == null && result.State != MoveState.Arrived) reason = result.Reason;
-            reason ??= Changed();
-            // She never stands exactly where she wanted to. How far to lean is worked out again from here.
-            ReachPlan plan = default;
-            if (reason == null) reason = type == "place" ? Unusable(place, true, out plan) : hands.FindPick(thing, true, out plan);
-            if (reason == null && !(type == "place" ? hands.Place(place, plan) : hands.PickUp(thing, plan))) reason = hands.Ready ? "BodyInUse" : "MotionMissing";
-            if (reason == null) handling = true;
-            else EndHands(ActionStatus.Failed, reason);
+            arrived = true;
+            if (GivenUp || result.State == MoveState.Arrived) return;
+            failure = result.Reason;
+            stopped = result.State == MoveState.Cancelled;
+            if (handling) hands.Withdraw();
         }
 
         private bool CancelHands()
         {
-            if (failure != null) return false;
-            if (!handling) return walker.Cancel();
-            if (!hands.Withdraw()) return false;
-            failure = "Cancelled";
+            if (GivenUp || handling && !hands.Withdraw()) return false;
+            stopped = true;
+            if (!arrived) walker.Cancel();
             return true;
+        }
+
+        // What Kei is about to take, or the place where she is about to put something, once she is near enough to see to it.
+        private SceneObject Ahead => !Handling || handling || GivenUp ? null :
+            Vector3.Distance(transform.position, Level(Now.position)) > NoticeDistance ? null : type == "place" ? place : thing;
+
+        // The hand sets off while Kei takes her last step. Returns what went wrong.
+        private string Handle()
+        {
+            // Once she has it in her hand or has let go of it, it no longer matters where it was.
+            if (handling && hands.Stage != HandStage.Reaching && hands.Stage != HandStage.Lowering) return null;
+            string problem = Changed();
+            if (problem == null && handling && type == "place" && !place.Clear(thing, hands.Target.rotation.eulerAngles.y, transform)) problem = "PlaceBlocked";
+            if (problem != null) return problem;
+            if (!handling && (arrived || walker.Settling))
+            {
+                if (!hands.Ready) return "MotionMissing";
+                // The last movement is still coming to its end.
+                if (!hands.Idle) return null;
+                handling = type == "place" ? hands.Place(place, reach) : hands.PickUp(thing, reach);
+            }
+            if (!handling || !arrived || settled) return null;
+            // She never stands exactly where she wanted to. How to reach it is worked out again from here.
+            problem = hands.Arrive();
+            settled = problem == null;
+            return problem;
         }
 
         private void UpdateHands()
         {
-            if (Handling && !handling && failure == null)
+            if (Handling && !GivenUp)
             {
-                // No need to walk all the way to something that is no longer there.
-                failure = Changed();
-                if (failure != null) walker.Cancel();
-            }
-            else if (handling && hands.Moving)
-            {
-                // Once she has it in her hand or has let go of it, it no longer matters where it was.
-                bool open = hands.Stage == HandStage.Reaching || hands.Stage == HandStage.Lowering;
-                if (open && failure == null)
+                string problem = Handle();
+                if (problem != null && (!handling || hands.Withdraw(true)))
                 {
-                    string problem = Changed();
-                    if (problem == null && type == "place" && !place.Clear(thing, hands.Target.rotation.eulerAngles.y, transform)) problem = "PlaceBlocked";
-                    if (problem != null && hands.Withdraw()) failure = problem;
+                    failure = problem;
+                    if (!arrived) walker.Cancel();
                 }
             }
-            else if (handling)
+            if (Handling && arrived && (handling ? !hands.Moving : GivenUp))
             {
+                bool done = handling && (type == "place" ? !Holding : Holding);
+                if (!GivenUp && !done) failure = hands.isActiveAndEnabled ? hands.Failure ?? "ObjectGone" : "Disabled";
                 handling = false;
-                bool done = type == "place" ? !Holding : Holding;
-                if (failure == null && !done) failure = hands.isActiveAndEnabled ? "ObjectGone" : "Disabled";
                 if (done && type == "pick_up")
                 {
                     holdId = actionId;
                     holdName = targetId;
                 }
-                EndHands(failure == null ? ActionStatus.Succeeded : failure == "Cancelled" ? ActionStatus.Cancelled : ActionStatus.Failed,
-                    failure == "Cancelled" ? null : failure);
+                EndHands(stopped ? ActionStatus.Cancelled : failure != null ? ActionStatus.Failed : ActionStatus.Succeeded, failure);
             }
             if (Handling || holdId == null || Holding) return;
             // Nobody put it down, but it is no longer in her hand.
@@ -185,7 +201,9 @@ namespace PersonalAI.Actions
         {
             if (handling)
             {
-                if (hands.Withdraw()) failure = "Cancelled";
+                stopped = hands.Withdraw() || stopped;
+                if (!arrived) walker.Cancel();
+                arrived = true;
                 return;
             }
             walker.Cancel();

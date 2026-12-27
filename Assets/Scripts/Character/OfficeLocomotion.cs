@@ -70,6 +70,16 @@ namespace PersonalAI.Character
         private const float ArrivalTolerance = 0.035f;
         // Closer headings are not worth taking steps for.
         private const float HeadingTolerance = 3f;
+        // In front of something she uses, the hands make up for a few degrees more.
+        private const float ApproachTolerance = 18f;
+        // From here on an approach may leave the usual area.
+        private const float NearRange = 1.6f;
+        private const float SettleDistance = 0.12f;
+        // Goals that are reached with a step or two to the side, and how far she may turn meanwhile.
+        internal const float ShuffleRange = 0.7f;
+        private const float ShuffleTurn = 60f;
+        // How far she steps back from something she used while she turns away from it.
+        private const float DepartLength = 0.32f, DepartAngle = 30f;
         private const int MaxAlignments = 3;
         private const float StopDuration = 0.30f;
         // Pace at which the walk loop plays at its own speed.
@@ -80,7 +90,7 @@ namespace PersonalAI.Character
         private const float HaltMargin = 0.03f;
         // Closer goals are faced on the spot, so the steps do not pass them.
         private const float PivotRoom = 0.8f;
-        private const float SharpAngle = 70f;
+        private const float SharpAngle = 70f, CornerAngle = 125f;
         private const float CloseDistance = 0.15f;
         private const float BlockedTolerance = 0.02f;
         // Short walks have no room to curve towards the goal.
@@ -90,9 +100,15 @@ namespace PersonalAI.Character
         private float progressTime;
         private bool walking;
         private bool alignOnly;
+        // The walk ends close in front of something, facing it.
+        private bool approach;
+        // The feet may go closer to furniture than usual.
+        private bool near;
         private bool stayOnSpot;
         private int alignments;
         private bool tightCorner;
+        // She steps back from something she used, and walks on without coming to a stand.
+        private bool departing;
         private Vector3 lastPivot;
         private bool pivoted;
         private MoveState result;
@@ -143,7 +159,7 @@ namespace PersonalAI.Character
         // A goal up to 10 cm inside the clearance around furniture moves to the nearest place Kei can stand.
         private bool PlanRoute()
         {
-            if (!route.Plan(Position, RequestedTarget)) return false;
+            if (!(approach ? route.PlanApproach(Position, RequestedTarget, RequestedHeading.Value, near) : route.Plan(Position, RequestedTarget, near))) return false;
             var end = route.Points[route.Points.Count - 1];
             ResolvedTarget = new Vector3(end.x, Position.y, end.z);
             return true;
@@ -155,7 +171,7 @@ namespace PersonalAI.Character
             upcoming = null;
             var before = ResolvedTarget;
             if (!alignOnly && !PlanRoute()) Fail("Unreachable");
-            else if (Arriving && (Vector3.Distance(before, ResolvedTarget) > BlockedTolerance || !WalkRoute.Clear(Position, ResolvedTarget)) ||
+            else if (Arriving && (Vector3.Distance(before, ResolvedTarget) > BlockedTolerance || !Clear(Position, ResolvedTarget)) ||
                      step == null && walkTurn.enabled && !ArcClear())
                 Interrupt();
         }
@@ -168,13 +184,73 @@ namespace PersonalAI.Character
             if (walkTurn.Complete) return true;
             var from = Position;
             // A new goal arrived during the last steps. They finish straight ahead, not along a turn.
-            if (turnPath == null) return WalkRoute.Clear(from, from + motor.transform.forward * Mathf.Max(0f, travel - covered));
+            if (turnPath == null) return Clear(from, from + motor.transform.forward * Mathf.Max(0f, travel - covered));
             for (int i = Mathf.CeilToInt(walkTurn.Elapsed / 0.1f); i < turnPath.Length; i++)
             {
                 var next = turnStart.position + turnStart.rotation * turnPath[i];
-                if (!WalkRoute.Clear(from, next)) return false;
+                if (!Clear(from, next)) return false;
                 from = next;
             }
+            return true;
+        }
+
+        // A few centimetres to any side, in front of something Kei uses. Turning there, walking and turning back would take her
+        // much longer. She first turns the way she has to face when that is far round.
+        private bool Shuffle()
+        {
+            var way = Vector3.ProjectOnPlane(ResolvedTarget - Position, Vector3.up);
+            if (!approach || walking || way.magnitude > ShuffleRange || !WalkRoute.Beside(Position, ResolvedTarget) ||
+                Vector3.Angle(motor.transform.forward, way) < ShortWalkAngle && Mathf.Abs(HeadingLeft) < ApproachTolerance) return false;
+            if (Mathf.Abs(HeadingLeft) > ShuffleTurn)
+            {
+                if (alignments++ > MaxAlignments || !BeginPivot(HeadingLeft, false, true)) turn.Begin(HeadingLeft);
+            }
+            else turn.Begin(HeadingLeft, way);
+            State = MoveState.Turning;
+            return true;
+        }
+
+        // Away from something she used. She steps back from it while she turns, because next to it there is no room for her arms
+        // and for what she carries.
+        private bool Depart()
+        {
+            if (walking || !near || WalkRoute.Contains(Position) || route.Points.Count < 2) return false;
+            var way = Vector3.ProjectOnPlane(route.Points[0] - Position, Vector3.up);
+            if (way.magnitude < 0.05f && route.Points.Count > 2) way = Vector3.ProjectOnPlane(route.Points[1] - Position, Vector3.up);
+            way = Vector3.ClampMagnitude(way, DepartLength);
+            var onward = Position + way;
+            if (way.magnitude < 0.05f || !Clear(Position, onward) || !WalkRoute.Measure(onward, ResolvedTarget, out _, out var direction, true)) return false;
+            float angle = Vector3.SignedAngle(motor.transform.forward, direction, Vector3.up);
+            if (Mathf.Abs(angle) < DepartAngle) return false;
+            turn.Begin(angle, way);
+            departing = true;
+            State = MoveState.Turning;
+            return true;
+        }
+
+        // The last corner before something she uses is walked slowly instead of with a wide turn.
+        private float Sharp => approach && near ? CornerAngle : SharpAngle;
+
+        private bool Clear(Vector3 from, Vector3 to) => WalkRoute.Clear(from, to, near);
+        private float Reach(Vector3 from, Vector3 direction, float distance) => WalkRoute.Reach(from, direction, distance, near);
+
+        // Close to something Kei uses there is less room, until she is back where she usually walks.
+        private void UpdateRoom()
+        {
+            near = near && !WalkRoute.Roomy(Position, motor.transform.forward) || approach && Active &&
+                Vector3.Distance(Position, RequestedTarget) < Mathf.Max(NearRange, route.Straight + WalkRoute.Rounding);
+            route.Near = near;
+        }
+
+        // The way from a place to the goal, through the start of the straight line that leads to it.
+        private bool Left(Vector3 from, out float length, out Vector3 direction)
+        {
+            var ahead = approach ? Quaternion.Euler(0f, RequestedHeading.Value, 0f) * Vector3.forward : Vector3.zero;
+            if (route.Straight <= 0f || Vector3.Dot(ResolvedTarget - from, ahead) < route.Straight - 0.1f)
+                return WalkRoute.Measure(from, ResolvedTarget, out length, out direction, near);
+            if (!WalkRoute.Measure(from, route.Entry, out length, out direction, near)) return false;
+            if (length < 0.3f) direction = ahead;
+            length += route.Straight;
             return true;
         }
 
@@ -190,11 +266,22 @@ namespace PersonalAI.Character
         // Returns whether the command was taken. A command that was taken always ends with one result, also when
         // there is no way to the target. One that was refused gets no number and no result.
         // With a heading, Kei turns to it on the spot after reaching the target.
-        public bool MoveTo(Vector3 target, float? heading = null)
+        public bool MoveTo(Vector3 target, float? heading = null) => Go(target, heading, false);
+
+        // Walks close up to something Kei is going to use, and turns to it on the way.
+        public bool Approach(Vector3 target, float heading) => Go(target, heading, true);
+
+        // The last steps of an approach. What the hands do next can begin.
+        public bool Settling => approach && Active && (State == MoveState.Stopping ? result == MoveState.Arrived : Arriving) &&
+            Vector3.Distance(Position, ResolvedTarget) < SettleDistance && Mathf.Abs(HeadingLeft) <= ApproachTolerance;
+
+        private bool Go(Vector3 target, float? heading, bool close)
         {
             if (!Available) return false;
             var replaced = BeginCommand(target, heading);
-            halting = false;
+            approach = close;
+            UpdateRoom();
+            halting = departing = false;
             alignOnly = false;
             tightCorner = false;
             pivoted = false;
@@ -225,6 +312,7 @@ namespace PersonalAI.Character
         {
             if (Active || !Available) return;
             motor.ApplyPose(start.position, start.rotation);
+            approach = near = route.Near = false;
             RequestedTarget = ResolvedTarget = start.position;
             RequestedHeading = null;
             Failure = BlockReason = null;
@@ -245,6 +333,7 @@ namespace PersonalAI.Character
             if (Active || !Available) return false;
             degrees = Mathf.Clamp(degrees, -180f, 180f);
             BeginCommand(Position, Mathf.Repeat(Heading + degrees, 360f));
+            approach = false;
             alignOnly = true;
             stayOnSpot = onSpot;
             BeginTurn(degrees, onSpot);
@@ -292,7 +381,7 @@ namespace PersonalAI.Character
             if (!halting)
             {
                 var forward = motor.transform.forward;
-                if (Arriving && travel - covered < HaltDistance && WalkRoute.Clear(Position, ResolvedTarget)) stopPoint = ResolvedTarget;
+                if (Arriving && travel - covered < HaltDistance && Clear(Position, ResolvedTarget)) stopPoint = ResolvedTarget;
                 else if (walking && step == null && ChooseHalt(out float length) != null) stopPoint = Position + forward * length;
                 else return false;
             }
@@ -316,7 +405,7 @@ namespace PersonalAI.Character
                 float ahead = walkTurn.Distance(option);
                 float wanted = ahead + option.shortest + HaltMargin;
                 if (wanted >= length) continue;
-                float room = WalkRoute.Reach(Position, forward, wanted);
+                float room = Reach(Position, forward, wanted);
                 if (room < ahead + option.shortest) continue;
                 length = room;
                 chosen = option;
@@ -353,7 +442,7 @@ namespace PersonalAI.Character
                 {
                     float coast = velocity.magnitude * StopDuration * 0.5f;
                     var direction = velocity.normalized;
-                    stopPoint = Position + direction * Mathf.Max(0f, WalkRoute.Reach(Position, direction, coast) - 0.01f);
+                    stopPoint = Position + direction * Mathf.Max(0f, Reach(Position, direction, coast) - 0.01f);
                 }
                 stopDistance = Vector3.Distance(Position, stopPoint);
             }
@@ -373,7 +462,7 @@ namespace PersonalAI.Character
                 for (int i = 0; toGoal && room > 0f && pivot != null && i < 3; i++)
                 {
                     var end = Position + motor.transform.rotation * pivot.path[pivot.path.Length - 1];
-                    if (!WalkRoute.Measure(end, ResolvedTarget, out float length, out var direction) || length < PivotRoom)
+                    if (!Left(end, out float length, out var direction) || length < PivotRoom)
                     {
                         pivot = null;
                         break;
@@ -485,7 +574,7 @@ namespace PersonalAI.Character
             foreach (var point in option.path)
             {
                 var next = origin + rotation * point;
-                if (!WalkRoute.Clear(end, next)) return false;
+                if (!Clear(end, next)) return false;
                 end = next;
             }
             return true;
@@ -505,8 +594,8 @@ namespace PersonalAI.Character
                 float ahead = walking ? walkTurn.Distance(option) : 0f;
                 if (float.IsInfinity(ahead)) continue;
                 var origin = Position + forward * ahead;
-                if (ahead > 0f && !WalkRoute.Clear(Position, origin) || !Fits(option, origin, out var end) ||
-                    !WalkRoute.Measure(end, ResolvedTarget, out float length, out var direction)) continue;
+                if (ahead > 0f && !Clear(Position, origin) || !Fits(option, origin, out var end) ||
+                    !Left(end, out float length, out var direction)) continue;
                 float left = Vector3.Angle(Quaternion.AngleAxis(option.angle, Vector3.up) * forward, direction);
                 // The walk needs a step to straighten up before it can stop.
                 if (left > 50f || length < 0.4f) continue;
@@ -545,7 +634,10 @@ namespace PersonalAI.Character
         private void Update()
         {
             CheckProgress();
-            if (turn.enabled) return;
+            if (near || approach) UpdateRoom();
+            // Stepping back runs into the first step ahead.
+            if (turn.enabled && !(departing && turn.Complete)) return;
+            departing = false;
             if (step != null && walkTurn.Complete) EndStep();
             if (State == MoveState.Turning)
             {
@@ -570,7 +662,7 @@ namespace PersonalAI.Character
                         Failure = "OutsideTolerance";
                         result = MoveState.Failed;
                     }
-                    else if (result == MoveState.Arrived && Mathf.Abs(HeadingLeft) > HeadingTolerance)
+                    else if (result == MoveState.Arrived && Mathf.Abs(HeadingLeft) > (approach ? ApproachTolerance : HeadingTolerance))
                     {
                         if (alignments++ < MaxAlignments)
                         {
@@ -594,6 +686,8 @@ namespace PersonalAI.Character
                 Stop(MoveState.Arrived);
                 return;
             }
+            if (Shuffle()) return;
+            if (Depart()) return;
             float angle = Vector3.SignedAngle(motor.transform.forward, direction, Vector3.up);
             var first = walking ? null : ChooseStart(remaining);
             if (!walking && (tightCorner || Mathf.Abs(angle) > (first != null && first.walkOut < 0f ? ShortWalkAngle : SharpAngle)))
@@ -685,7 +779,7 @@ namespace PersonalAI.Character
             }
             var direction = route.LookAhead(Position, out float remaining);
             float brakingDistance = Mathf.Max(ArrivalTolerance, Speed * StopDuration * 0.5f);
-            if (remaining <= brakingDistance && WalkRoute.Clear(Position, ResolvedTarget))
+            if (remaining <= brakingDistance && Clear(Position, ResolvedTarget))
             {
                 Stop(MoveState.Arrived);
                 Settle();
@@ -694,16 +788,16 @@ namespace PersonalAI.Character
             var actor = motor.transform;
             float angle = Vector3.SignedAngle(actor.forward, direction, Vector3.up);
             // Close beside the goal, the last step covers the rest. Turning back would only circle it.
-            if (upcoming == null && Mathf.Abs(angle) > SharpAngle && remaining < CloseDistance && WalkRoute.Clear(Position, ResolvedTarget))
+            if (upcoming == null && Mathf.Abs(angle) > SharpAngle && remaining < CloseDistance && Clear(Position, ResolvedTarget))
             {
                 Stop(MoveState.Arrived);
                 Settle();
                 return;
             }
-            if (upcoming != null || Mathf.Abs(angle) > SharpAngle)
+            if (upcoming != null || Mathf.Abs(angle) > Sharp)
             {
                 if (upcoming == null) upcoming = ChooseTurn();
-                bool clear = WalkRoute.Clear(Position, Position + actor.forward * 0.05f);
+                bool clear = Clear(Position, Position + actor.forward * 0.05f);
                 if (upcoming == null && (walkTurn.InLoop || walkTurn.Steps.Count == 0) || !clear)
                 {
                     PauseForTurn();
@@ -748,14 +842,14 @@ namespace PersonalAI.Character
             var rotation = Quaternion.AngleAxis(yaw, Vector3.up) * actor.rotation;
             var heading = rotation * Vector3.forward;
             // A goal beside furniture is approached directly.
-            if (remaining >= 0.8f || !WalkRoute.Clear(Position, ResolvedTarget))
-                heading = WalkRoute.SteerFromEdge(Position, heading, actor.forward, maxDegrees);
+            if (remaining >= 0.8f || !Clear(Position, ResolvedTarget))
+                heading = WalkRoute.SteerFromEdge(Position, heading, actor.forward, maxDegrees, near);
             if (distance <= 0f)
             {
                 Speed = 0f;
                 return;
             }
-            if (!WalkRoute.TryAdvance(Position, ref heading, Mathf.Min(distance, remaining), out var next))
+            if (!WalkRoute.TryAdvance(Position, ref heading, Mathf.Min(distance, remaining), out var next, near))
             {
                 if (Mathf.Abs(angle) < 10f)
                 {
@@ -797,16 +891,17 @@ namespace PersonalAI.Character
             {
                 // The clip was fitted to the route. This absorbs what steering and blending change on the way.
                 distance = left > 0.001f ? Mathf.Min(remaining, distance * Mathf.Clamp(remaining / left, 0.5f, 1.5f)) : 0f;
-                if (remaining < 0.3f && WalkRoute.Clear(Position, ResolvedTarget))
+                if (remaining < (approach ? 0.4f : 0.3f) && Clear(Position, ResolvedTarget))
                 {
                     var goal = new Vector3(ResolvedTarget.x, Position.y, ResolvedTarget.z);
-                    Advance(Vector3.MoveTowards(Position, goal, distance), actor.rotation);
+                    Advance(Vector3.MoveTowards(Position, goal, distance),
+                        approach ? Quaternion.RotateTowards(actor.rotation, Quaternion.Euler(0f, RequestedHeading.Value, 0f), maxDegrees) : actor.rotation);
                     return;
                 }
             }
-            if (Mathf.Abs(angle) > SharpAngle)
+            if (Mathf.Abs(angle) > Sharp)
             {
-                if (Arriving || !WalkRoute.Clear(Position, Position + actor.forward * 0.05f))
+                if (Arriving || !Clear(Position, Position + actor.forward * 0.05f))
                 {
                     PauseForTurn();
                     return;
@@ -835,7 +930,7 @@ namespace PersonalAI.Character
             float distance = Mathf.Max(0f, Vector3.Dot(animator.deltaPosition, motor.transform.forward));
             var goal = new Vector3(stopPoint.x, Position.y, stopPoint.z);
             var next = Vector3.MoveTowards(Position, goal, distance);
-            if (clear && WalkRoute.Clear(Position, next))
+            if (clear && Clear(Position, next))
             {
                 Advance(next, motor.transform.rotation);
                 return;
@@ -850,7 +945,7 @@ namespace PersonalAI.Character
         {
             var step = Vector3.ProjectOnPlane(animator.deltaPosition, Vector3.up);
             // The arc was checked before it began. Furniture may still have moved since.
-            float reach = WalkRoute.Reach(Position, step.normalized, step.magnitude);
+            float reach = Reach(Position, step.normalized, step.magnitude);
             blocked += step.magnitude - reach;
             if (blocked > BlockedTolerance && !walkTurn.Complete)
             {
@@ -877,7 +972,7 @@ namespace PersonalAI.Character
             float remaining = stopDistance * (1f - fraction) * (1f - fraction);
             var destination = new Vector3(stopPoint.x, Position.y, stopPoint.z);
             var next = Vector3.MoveTowards(destination, Position, remaining);
-            if (!WalkRoute.Clear(Position, next))
+            if (!Clear(Position, next))
             {
                 stopDistance = 0f;
                 Speed = 0f;

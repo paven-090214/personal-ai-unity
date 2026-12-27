@@ -12,6 +12,8 @@ namespace PersonalAI.Character
         // From the wrist to the middle of the palm, as a share of the way to the knuckles.
         private const float PalmShare = 0.72f;
         private const float ClosingStep = 2f;
+        // How far a finger gives way towards the back of the hand when it is pressed onto something, in degrees.
+        private const float GivesWay = 36f;
         private static readonly HumanBodyBones[] LeftBones =
         {
             HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand,
@@ -39,7 +41,10 @@ namespace PersonalAI.Character
         private readonly Pose palm, wrist;
         // Three joints for the thumb and each finger. A joint that a model lacks is empty.
         private readonly Transform[] joints = new Transform[15];
-        private readonly Quaternion[] rest = new Quaternion[15], open = new Quaternion[15], closed = new Quaternion[15], posed = new Quaternion[15];
+        private readonly Quaternion[] rest = new Quaternion[15], open = new Quaternion[15], posed = new Quaternion[15];
+        // Round something in the hand as it is taken, and as it is carried.
+        private readonly Quaternion[] taking = new Quaternion[15], carrying = new Quaternion[15];
+        private readonly float upper, lower;
         private readonly float[] tips = new float[5];
         private bool changed;
 
@@ -58,7 +63,9 @@ namespace PersonalAI.Character
             Lower = Limb.Find(animator, model, names[1]);
             Hand = Limb.Find(animator, model, names[2]);
             if (!Ready) return;
-            Length = Vector3.Distance(Upper.position, Lower.position) + Vector3.Distance(Lower.position, Hand.position);
+            upper = Vector3.Distance(Upper.position, Lower.position);
+            lower = Vector3.Distance(Lower.position, Hand.position);
+            Length = upper + lower;
             for (int i = 0; i < joints.Length; i++)
             {
                 joints[i] = Limb.Find(animator, model, names[i + 3]);
@@ -80,6 +87,23 @@ namespace PersonalAI.Character
             }
         }
 
+        // Where the elbow would be between a shoulder and a wrist that are not further apart than the arm is long.
+        public Vector3 Elbow(Vector3 shoulder, Vector3 end, Vector3 pole)
+        {
+            var way = end - shoulder;
+            float distance = way.magnitude;
+            float along = (upper * upper + distance * distance - lower * lower) / (2f * distance);
+            return shoulder + way / distance * along + Vector3.ProjectOnPlane(pole, way).normalized * Mathf.Sqrt(Mathf.Max(0f, upper * upper - along * along));
+        }
+
+        // How far the wrist is bent, in degrees: towards the back of the hand, and towards the little finger.
+        public void Wrist(Vector3 forearm, Quaternion hand, out float back, out float aside)
+        {
+            var seen = Quaternion.Inverse(hand) * forearm.normalized;
+            back = -Mathf.Asin(Mathf.Clamp(seen.y, -1f, 1f)) * Mathf.Rad2Deg;
+            aside = -Mathf.Asin(Mathf.Clamp(seen.x * Side, -1f, 1f)) * Mathf.Rad2Deg;
+        }
+
         // Brings the palm there. The pole says where the elbow goes. With a share below one the arm is still partly
         // the one of the clip. Returns by how many metres it falls short.
         public float Reach(Pose place, Vector3 pole, float share)
@@ -98,8 +122,10 @@ namespace PersonalAI.Character
 
         // Finds how the fingers lie round something that is held with its foot there, seen from the palm.
         // They bend together until they touch it. The thumb comes from below, so it closes against flat things and round ones.
-        public void Fit(Grabbable item, Pose foot)
+        // Taking: as it is taken from where it lies. Otherwise as it is carried.
+        public void Fit(Grabbable item, Pose foot, bool taken)
         {
+            var closed = taken ? taking : carrying;
             Restore();
             for (int i = 0; i < joints.Length; i++)
                 if (joints[i]) posed[i] = joints[i].localRotation;
@@ -120,7 +146,9 @@ namespace PersonalAI.Character
                     var away = Quaternion.AngleAxis(20f, bend) * (hand.rotation * Vector3.down);
                     joints[0].rotation = Quaternion.FromToRotation(straight, away) * joints[0].rotation;
                 }
-                for (int i = first; i < first + 3; i++)
+                for (float back = 0f; !thumb && back < GivesWay && Touching(item, place, finger) >= 0; back += ClosingStep)
+                    joints[first].rotation = Quaternion.AngleAxis(-ClosingStep, bend) * joints[first].rotation;
+                for (int i = first; i < first + 3 && taken; i++)
                     if (joints[i]) open[i] = joints[i].localRotation;
                 int locked = 0;
                 float step = thumb ? -ClosingStep : ClosingStep;
@@ -140,7 +168,7 @@ namespace PersonalAI.Character
                 for (int i = first; i < first + 3; i++)
                     if (joints[i]) closed[i] = joints[i].localRotation;
                 // Open enough to go round it, but not stiff.
-                if (!thumb)
+                if (!thumb && taken)
                     for (int i = first; i < first + 3; i++)
                         if (joints[i]) open[i] = Quaternion.Slerp(open[i], closed[i], 0.35f);
             }
@@ -171,8 +199,8 @@ namespace PersonalAI.Character
             return last.rotation * Quaternion.Inverse(rest[finger * 3 + part]) * last.localPosition.normalized * tips[finger];
         }
 
-        // Shows the fingers between the clip, open and closed.
-        public void Curl(float share, float closing)
+        // Shows the fingers between the clip, open and closed. Carried: how much the thing already lies as it is carried.
+        public void Curl(float share, float closing, float carried)
         {
             if (!changed)
             {
@@ -181,7 +209,8 @@ namespace PersonalAI.Character
                     if (joints[i]) posed[i] = joints[i].localRotation;
             }
             for (int i = 0; i < joints.Length; i++)
-                if (joints[i]) joints[i].localRotation = Quaternion.Slerp(joints[i].localRotation, Quaternion.Slerp(open[i], closed[i], closing), share);
+                if (joints[i]) joints[i].localRotation = Quaternion.Slerp(joints[i].localRotation,
+                    Quaternion.Slerp(open[i], Quaternion.Slerp(taking[i], carrying[i], carried), closing), share);
         }
 
         // Puts back what the clip had, before it moves the fingers again.

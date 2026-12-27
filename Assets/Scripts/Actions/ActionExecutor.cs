@@ -240,7 +240,8 @@ namespace PersonalAI.Actions
         private void UpdateLook()
         {
             if (!ReferenceEquals(sight, null) && !(sight && sight.isActiveAndEnabled)) StopLooking(ActionStatus.Failed, "ObjectGone");
-            var focus = hands ? hands.Focus : null;
+            // Kei looks at a thing before she takes it.
+            var focus = hands ? hands.Focus ?? Ahead : null;
             if (gaze && !ReferenceEquals(focus, glance))
             {
                 bool same = Watched == (focus ? focus : sight);

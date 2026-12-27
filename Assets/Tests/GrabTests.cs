@@ -104,11 +104,11 @@ namespace PersonalAI.Tests
             }
             var grips = shape == Shape.Book
                 ? Enumerable.Range(0, 4).Select(i => Quaternion.Euler(0f, i * 90f, 0f) * Vector3.forward)
-                    .Select(way => (Palm(way * -0.09f + Vector3.up * size.y, way, Vector3.up), GripHand.Either, 0f, 5f)).ToArray()
+                    .Select(way => (Palm(way * -0.09f + Vector3.up * size.y, way, Vector3.up), GripHand.Either, 0f, 45f, 5f)).ToArray()
                 : new[]
                 {
-                    (Palm(new Vector3(-0.03f, 0.05f, -0.052f), Vector3.right, Vector3.back), GripHand.Right, 180f, 0f),
-                    (Palm(new Vector3(0.03f, 0.05f, -0.052f), Vector3.left, Vector3.back), GripHand.Left, 180f, 0f)
+                    (Palm(new Vector3(-0.03f, 0.05f, -0.052f), Vector3.right, Vector3.back), GripHand.Right, 180f, 30f, 0f),
+                    (Palm(new Vector3(0.03f, 0.05f, -0.052f), Vector3.left, Vector3.back), GripHand.Left, 180f, 30f, 0f)
                 };
             var thing = item.AddComponent<Grabbable>();
             Fill(thing, fields =>
@@ -126,7 +126,8 @@ namespace PersonalAI.Tests
                     grip.FindPropertyRelative("palm").objectReferenceValue = grips[i].Item1;
                     grip.FindPropertyRelative("hand").intValue = (int)grips[i].Item2;
                     grip.FindPropertyRelative("spread").floatValue = grips[i].Item3;
-                    grip.FindPropertyRelative("tilt").floatValue = grips[i].Item4;
+                    grip.FindPropertyRelative("slope").floatValue = grips[i].Item4;
+                    grip.FindPropertyRelative("tilt").floatValue = grips[i].Item5;
                 }
             });
             item.SetActive(true);
@@ -194,6 +195,14 @@ namespace PersonalAI.Tests
             Assert.AreEqual(reason, outcome.Reason);
         }
 
+        // The arm comes back a little later than the outcome.
+        private IEnumerator Settled()
+        {
+            float end = Time.time + 1f;
+            while (!hands.Idle && Time.time < end) yield return null;
+            yield return null;
+        }
+
         private void HandsFree()
         {
             Assert.IsNull(executor.Holding);
@@ -243,6 +252,7 @@ namespace PersonalAI.Tests
                 Assert.AreSame(thing, executor.Holding);
                 Assert.AreEqual(GrabState.Held, thing.State);
                 Assert.IsFalse(motor.Held, "Carrying leaves the body to other actions.");
+                yield return Settled();
                 Assert.AreEqual(0f, lean.Angle);
                 Assert.Less(hands.Missed, 0.003f);
                 Assert.Greater(thing.Foot.position.y, 0.2f);
@@ -254,8 +264,165 @@ namespace PersonalAI.Tests
             Assert.AreEqual(GrabState.Available, thing.State);
             Assert.Less(fastest, 2.5f);
             Assert.Less(sharpest, 0.006f * rate + 0.35f, "It does not jump into the hand or out of it.");
+            yield return Settled();
             HandsFree();
             Assert.IsEmpty(interruptions);
+        }
+
+        // From the side, from the front and from behind: she faces the desk while she still walks, and the hand sets off before
+        // she stands.
+        [UnityTest]
+        public IEnumerator FacesTheThingBeforeSheStands([Values(-2f, 0f, 2f)] float from, [Values(0f, 90f, 180f)] float heading)
+        {
+            AddDesk();
+            yield return null;
+            walker.MoveTo(new Vector3(from, 0f, -2.2f), heading);
+            yield return Finish();
+            Thing("thing", Shape.Cup, OnDesk(0f));
+            executor.PickUp("a", "thing");
+            float still = 0f, turned = 0f, last = walker.Heading;
+            bool early = false;
+            while (hands.Stage != HandStage.Grasping && executor.Busy)
+            {
+                yield return null;
+                bool close = Mathf.Abs(walker.Position.x) < 0.6f && walker.Position.z > -0.6f;
+                if (close && walker.Speed < 0.02f)
+                {
+                    still += Time.deltaTime;
+                    turned += Mathf.Abs(Mathf.DeltaAngle(last, walker.Heading));
+                }
+                last = walker.Heading;
+                early |= hands.Stage == HandStage.Reaching && walker.Active;
+            }
+            yield return Done();
+            Ended("a", ActionStatus.Succeeded);
+            Assert.Less(turned, 5f, "She turns while she walks, not after she has arrived.");
+            Assert.Less(still, 1.6f, "She does not stop before the hand sets off.");
+            Assert.IsTrue(early, "The hand sets off during the last step.");
+        }
+
+        // Frames of very different length, and every place from which she may come.
+        [UnityTest]
+        public IEnumerator GetsThereFromEverywhereWithUnevenFrames([Values(1, 2, 3, 4)] int seed)
+        {
+            var random = new System.Random(seed);
+            AddDesk();
+            yield return null;
+            Thing("thing", Shape.Book, OnDesk(-0.4f), 15f);
+            Place("place", OnDesk(-0.4f));
+            for (int round = 0; round < 3; round++)
+            {
+                walker.MoveTo(new Vector3((float)random.NextDouble() * 4f - 2f, 0f, -0.6f - (float)random.NextDouble() * 2f), (float)random.NextDouble() * 360f);
+                while (walker.Active) yield return Uneven(random);
+                foreach (bool pick in new[] { true, false })
+                {
+                    string id = (pick ? "pick" : "place") + round;
+                    var answer = pick ? executor.PickUp(id, "thing") : executor.Place(id, "place");
+                    Assert.AreEqual(ActionStatus.Accepted, answer.Status, answer.Reason);
+                    while (executor.Busy) yield return Uneven(random);
+                    Ended(id, ActionStatus.Succeeded);
+                }
+            }
+        }
+
+        private static object Uneven(System.Random random)
+        {
+            Time.captureDeltaTime = 0.002f + (float)random.NextDouble() * 0.03f;
+            return null;
+        }
+
+        // A higher thing needs less of the back, and nothing on a desk needs a deep bow.
+        [UnityTest]
+        public IEnumerator BendsOnlyAsFarAsNeeded()
+        {
+            AddDesk();
+            yield return null;
+            Thing("low", Shape.Cup, OnDesk(-0.5f));
+            surface.Add(Box("Shelf", new Vector3(0.6f, 0.95f, 0.3f), new Vector3(0.6f, 0.02f, 0.5f)));
+            Thing("high", Shape.Cup, new Vector3(0.6f, 0.96f, 0.13f));
+            var largest = new Dictionary<string, float>();
+            foreach (string id in new[] { "high", "low" })
+            {
+                executor.PickUp(id, id);
+                largest[id] = 0f;
+                while (executor.Busy)
+                {
+                    yield return null;
+                    largest[id] = Mathf.Max(largest[id], lean.Angle);
+                }
+                Ended(id, ActionStatus.Succeeded);
+                if (id == "low") break;
+                yield return Settled();
+                Place("back", new Vector3(0.6f, 0.96f, 0.13f));
+                executor.Place("back", "back");
+                yield return Done();
+                Ended("back", ActionStatus.Succeeded);
+                yield return Settled();
+            }
+            Assert.Less(largest["high"], largest["low"] + 0.1f);
+            Assert.Less(largest["high"], 12f);
+            Assert.Less(largest["low"], 26f);
+        }
+
+        // She may stand closer to a desk than she walks past it, but only to use something there.
+        [UnityTest]
+        public IEnumerator StandsCloseOnlyToUseSomething()
+        {
+            AddDesk();
+            yield return null;
+            Thing("thing", Shape.Book, OnDesk(0f));
+            yield return Take("thing");
+            Assert.Greater(walker.Position.z, -0.36f, "Close enough not to bow.");
+            Assert.Less(walker.Position.z, -0.19f);
+            walker.MoveTo(new Vector3(1.6f, 0f, -0.45f));
+            float closest = -10f;
+            while (walker.Active)
+            {
+                yield return null;
+                if (walker.Position.x > 0.7f) closest = Mathf.Max(closest, walker.Position.z);
+            }
+            Assert.AreEqual(MoveState.Arrived, walker.LastResult);
+            Assert.Less(closest, -0.36f, "Then she keeps her usual distance.");
+            // The same place is out of reach for an ordinary walk.
+            walker.MoveTo(new Vector3(0f, 0f, -0.25f));
+            yield return Finish();
+            Assert.Less(walker.Position.z, -0.36f);
+        }
+
+        // From a place next to it she steps to the side instead of walking a round.
+        [UnityTest]
+        public IEnumerator StepsAsideForAFewCentimetres()
+        {
+            AddDesk();
+            yield return null;
+            Thing("thing", Shape.Book, OnDesk(0f));
+            Place("beside", OnDesk(0.4f));
+            yield return Take("thing");
+            yield return Settled();
+            float heading = walker.Heading, away = 0f, began = Time.time;
+            executor.Place("b", "beside");
+            while (executor.Busy)
+            {
+                yield return null;
+                away = Mathf.Max(away, Mathf.Abs(Mathf.DeltaAngle(heading, walker.Heading)));
+            }
+            Ended("b", ActionStatus.Succeeded);
+            Assert.Less(away, 60f);
+            Assert.Less(Time.time - began, 5f);
+        }
+
+        // Something above the thing leaves no way for the arm.
+        [UnityTest]
+        public IEnumerator FindsNoWayThroughFurniture()
+        {
+            AddDesk();
+            yield return null;
+            Thing("thing", Shape.Book, OnDesk(0f));
+            Box("Lid", OnDesk(0f, 0.2f) + Vector3.up * 0.075f, new Vector3(0.8f, 0.03f, 0.4f));
+            yield return null;
+            var answer = executor.PickUp("a", "thing");
+            Assert.AreEqual(ActionStatus.Rejected, answer.Status);
+            Assert.AreEqual("PathBlocked", answer.Reason);
         }
 
         [UnityTest]
@@ -340,6 +507,7 @@ namespace PersonalAI.Tests
             Ended("a", ActionStatus.Failed, vanishes ? "ObjectGone" : "ObjectMoved");
             Assert.AreEqual(GrabState.Available, thing.State);
             yield return Finish();
+            yield return Settled();
             HandsFree();
         }
 
@@ -358,6 +526,7 @@ namespace PersonalAI.Tests
             yield return Done(4f);
             Ended("a", ActionStatus.Failed, "ObjectMoved");
             Assert.AreEqual(moved, thing.Foot.position);
+            yield return Settled();
             HandsFree();
             // The next try goes to where it is now.
             yield return Take("thing");
@@ -386,6 +555,7 @@ namespace PersonalAI.Tests
             Ended("b", ActionStatus.Cancelled);
             Assert.AreEqual(start, thing.Foot.position);
             Assert.AreEqual(GrabState.Available, thing.State);
+            yield return Settled();
             HandsFree();
 
             executor.PickUp("c", "thing");
@@ -408,12 +578,13 @@ namespace PersonalAI.Tests
             else
             {
                 yield return Until(HandStage.Lowering);
-                yield return Wait(0.6f);
+                yield return Wait(0.3f);
             }
             var other = Thing("other", Shape.Cup, place.Place);
             yield return Done();
             Ended("a", ActionStatus.Failed, "PlaceBlocked");
             Assert.AreSame(thing, executor.Holding);
+            yield return Settled();
             Assert.AreEqual(HandStage.Holding, hands.Stage);
             Assert.AreEqual(0f, lean.Angle);
             Assert.IsFalse(motor.Held);
@@ -466,6 +637,7 @@ namespace PersonalAI.Tests
             Assert.AreEqual(1, interruptions.Count);
             Assert.AreEqual("take thing", interruptions[0].ActionId);
             Assert.AreEqual("ObjectGone", interruptions[0].Reason);
+            yield return Settled();
             HandsFree();
             yield return Take("next");
         }
@@ -481,6 +653,7 @@ namespace PersonalAI.Tests
             yield return Until(HandStage.Reaching);
             executor.enabled = false;
             yield return Wait(2f);
+            yield return Settled();
             HandsFree();
             executor.enabled = true;
             yield return null;
@@ -491,6 +664,7 @@ namespace PersonalAI.Tests
             Assert.AreEqual(0f, Vector3.Distance(start, thing.Foot.position), 0.001f, "It goes back to where it was taken.");
             Assert.AreEqual(GrabState.Available, thing.State);
             Assert.AreEqual("Disabled", interruptions.Single().Reason);
+            yield return Settled();
             HandsFree();
         }
 
