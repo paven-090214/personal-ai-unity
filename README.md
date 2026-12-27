@@ -116,6 +116,6 @@ Git에서 관리하는 `Assets/Scenes/Office.unity`는 구매 에셋 없이 열�
 - 구매 에셋 없이 이동과 카메라 코드를 시험하려면 Unity에서 Window → General → Test Runner → PlayMode → Run All을 누른다.
 - 동작은 [ACCAD / The Ohio State University의 Open Motion Project](https://accad.osu.edu/research/motion-lab/mocap-system-and-data) Female 1 자료를 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)에 따라 발췌하고 케이에 맞게 변환했다. 변환 내역은 로컬 `Assets/Animations/ACCAD/NOTICE.txt`에 있다.
 - 예전 비교 씬 5개, 방향키로 움직이던 Office 씬과 사용하지 않는 클립은 로컬 `Private/Unused_2026-12-27/`에 보관한다.
-- 2단계 진행 중. 사무실 검증 씬에서 경로 탐색, 곡선 보행과 목적지 변경을 시험한다. 머리카락과 의상 개선은 병행한다. Fixed ↔ Follow 카메라를 추가했다. 다음 순서는 남은 보행 문제, 의자에 앉기와 일어나기다. 세부 작업은 [다음 세션에서 할 일](docs/todo.md#다음-세션에서-할-일)에 있다.
+- 2단계 진행 중. 사무실 검증 씬에서 경로 탐색, 곡선 보행과 목적지 변경을 시험한다. 머리카락과 의상 개선은 병행한다. Fixed ↔ Follow 카메라를 추가했다. 다음 순서는 대기 중 떨림과 도착 방향·취소 점검, 의자에 앉기와 일어나기다. 세부 작업은 [다음 세션에서 할 일](docs/todo.md#다음-세션에서-할-일)에 있다.
 - Unity 6000.1.4f1에서 패키지 설치, 컴파일, Office 씬 Play 및 재열기를 검증했다.
 - [검증 결과](docs/done.md)와 [남은 작업](docs/todo.md)을 참고한다.
