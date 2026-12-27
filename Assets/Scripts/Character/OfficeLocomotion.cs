@@ -184,16 +184,21 @@ namespace PersonalAI.Character
             Stop(MoveState.Starting);
         }
 
+        // Whether a command would be taken now. An action such as sitting may hold the body.
+        public bool Available => isActiveAndEnabled && !motor.Held;
+
+        // Returns whether the command was taken. A command that was taken always ends with one result, also when
+        // there is no way to the target. One that was refused gets no number and no result.
         // With a heading, Kei turns to it on the spot after reaching the target.
         public bool MoveTo(Vector3 target, float? heading = null)
         {
+            if (!Available) return false;
             var replaced = BeginCommand(target, heading);
             halting = false;
             alignOnly = false;
             tightCorner = false;
             pivoted = false;
-            bool planned = PlanRoute();
-            if (!planned) Fail("Unreachable");
+            if (!PlanRoute()) Fail("Unreachable");
             // A start keeps walking and steers to the new route.
             else if (step != null && !Arriving) State = MoveState.Moving;
             // Turns and last steps finish first. The new route starts from where they end.
@@ -213,12 +218,12 @@ namespace PersonalAI.Character
                 State = MoveState.Starting;
             }
             if (replaced.HasValue) Completed?.Invoke(replaced.Value);
-            return planned;
+            return true;
         }
 
         internal void ResetPreview(Pose start)
         {
-            if (Active) return;
+            if (Active || !Available) return;
             motor.ApplyPose(start.position, start.rotation);
             RequestedTarget = ResolvedTarget = start.position;
             RequestedHeading = null;
@@ -234,9 +239,10 @@ namespace PersonalAI.Character
         }
 
         // Takes two or three steps while turning. They stay on the spot when asked to, or when there is no room to move.
+        // Refused while another command runs.
         public bool Turn(float degrees, bool onSpot = false)
         {
-            if (Active) return false;
+            if (Active || !Available) return false;
             degrees = Mathf.Clamp(degrees, -180f, 180f);
             BeginCommand(Position, Mathf.Repeat(Heading + degrees, 360f));
             alignOnly = true;
@@ -378,6 +384,8 @@ namespace PersonalAI.Character
                     pivot = walkTurn.Pivot(degrees, room);
                 }
                 if (pivot == null || !Fits(pivot, Position, out _)) continue;
+                // A commanded turn may end a little away from where it began, unless it has to stay on the spot.
+                if (alignOnly && !stayOnSpot) ResolvedTarget = Position + motor.transform.rotation * pivot.path[pivot.path.Length - 1];
                 BeginWalkTurn(pivot, room);
                 return true;
             }
@@ -390,6 +398,7 @@ namespace PersonalAI.Character
             tightCorner = false;
             if (started) return;
             // Without the local clips.
+            if (alignOnly && !stayOnSpot) ResolvedTarget = Position;
             turn.Begin(angle);
             State = MoveState.Turning;
         }
@@ -543,11 +552,7 @@ namespace PersonalAI.Character
                 walking = walkTurn.enabled && walkTurn.Complete && walkTurn.Continues;
                 if (walkTurn.enabled && !walking) return;
                 walkTurn.Cancel();
-                if (alignOnly)
-                {
-                    RequestedTarget = ResolvedTarget = Position;
-                    Stop(MoveState.Arrived);
-                }
+                if (alignOnly) Stop(MoveState.Arrived);
                 else if (!PlanRoute())
                     Fail("Unreachable");
                 else

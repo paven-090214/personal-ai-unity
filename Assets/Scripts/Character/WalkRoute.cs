@@ -18,6 +18,12 @@ namespace PersonalAI.Character
             return !NavMesh.Raycast(from, to, out _, NavMesh.AllAreas);
         }
 
+        public static bool Contains(Vector3 place)
+        {
+            return NavMesh.SamplePosition(place, out var hit, SampleRadius, NavMesh.AllAreas) &&
+                Vector3.ProjectOnPlane(hit.position - place, Vector3.up).magnitude < 0.02f;
+        }
+
         public static Vector3 SteerFromEdge(Vector3 position, Vector3 heading, Vector3 forward, float maxDegrees)
         {
             if (Clear(position, position + heading * 0.18f) ||

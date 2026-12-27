@@ -150,6 +150,8 @@ namespace PersonalAI.Tests
             Box(new Vector3(1.6f, 1.2f, 0f), new Vector3(0.4f, 2.4f, 2f));
             StartCamera();
             yield return null;
+            // The frame may have had no physics step to pick up the new boxes.
+            Physics.SyncTransforms();
             Assert.IsTrue(Physics.Linecast(FixedPlace, target.position + Vector3.up));
             observer.Show(CameraMode.Follow);
             yield return Settle();

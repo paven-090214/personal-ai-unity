@@ -7,7 +7,7 @@ namespace PersonalAI.Character
     public sealed class WalkSurface : MonoBehaviour
     {
         [SerializeField] private BoxCollider floor;
-        [SerializeField] private BoxCollider[] furniture;
+        [SerializeField] private List<BoxCollider> furniture = new List<BoxCollider>();
         [SerializeField, Min(0.1f)] private float clearance = 0.38f;
         private NavMeshData data;
         private NavMeshDataInstance instance;
@@ -17,10 +17,23 @@ namespace PersonalAI.Character
 
         private void OnEnable() => Build();
 
-        // Call after furniture moves, appears or disappears.
+        // Furniture that appears or disappears while the room is in use.
+        public void Add(BoxCollider box)
+        {
+            if (!furniture.Contains(box)) furniture.Add(box);
+            Rebuild();
+        }
+
+        public void Remove(BoxCollider box)
+        {
+            furniture.Remove(box);
+            Rebuild();
+        }
+
+        // Call after furniture moves, or is switched on or off.
         public void Rebuild()
         {
-            Remove();
+            Clear();
             Build();
             Changed?.Invoke();
         }
@@ -29,7 +42,7 @@ namespace PersonalAI.Character
         {
             var sources = new List<NavMeshBuildSource> { Box(floor, 0) };
             foreach (var obstacle in furniture)
-                if (obstacle.enabled && obstacle.gameObject.activeInHierarchy) sources.Add(Box(obstacle, 1));
+                if (obstacle && obstacle.enabled && obstacle.gameObject.activeInHierarchy) sources.Add(Box(obstacle, 1));
             var settings = NavMesh.GetSettingsByIndex(0);
             settings.agentRadius = clearance;
             settings.agentHeight = 1.8f;
@@ -52,9 +65,9 @@ namespace PersonalAI.Character
             };
         }
 
-        private void OnDisable() => Remove();
+        private void OnDisable() => Clear();
 
-        private void Remove()
+        private void Clear()
         {
             if (instance.valid) instance.Remove();
             if (data) Destroy(data);
