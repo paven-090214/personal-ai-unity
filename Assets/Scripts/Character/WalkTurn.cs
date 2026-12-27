@@ -70,10 +70,8 @@ namespace PersonalAI.Character
 
         public void Begin(WalkTurnSet.Step next, float travel)
         {
-            float speed = animator.speed;
             animator.SetFloat(Travel, travel);
             Begin(next);
-            animator.speed = speed;
         }
 
         public void Begin(WalkTurnSet.Turn next)
@@ -83,7 +81,6 @@ namespace PersonalAI.Character
             heading = Quaternion.AngleAxis(next.angle, Vector3.up) * motor.transform.rotation;
             leaving = 0f;
             Complete = false;
-            animator.speed = 1f;
             animator.CrossFadeInFixedTime(state, BlendTime, 0, 0f);
             enabled = true;
         }
@@ -97,6 +94,8 @@ namespace PersonalAI.Character
         {
             if (!Complete)
             {
+                // The clips play at their own speed. A slower walk eases into it.
+                animator.speed = Mathf.MoveTowards(animator.speed, 1f, 2f * Time.deltaTime);
                 var current = animator.GetCurrentAnimatorStateInfo(0);
                 if (current.shortNameHash != state) return;
                 float remaining = (1f - current.normalizedTime) * current.length;

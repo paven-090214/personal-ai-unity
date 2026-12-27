@@ -52,6 +52,8 @@ namespace PersonalAI.Character
         // A start, stop or short walk in progress, and how much of its length is used up.
         private WalkTurnSet.Step step;
         private float travel, covered;
+        // A cancelled walk that still has room takes its last steps.
+        private bool halting;
         private KeiPosture posture;
         private float pace;
         private float stopDistance;
@@ -61,6 +63,9 @@ namespace PersonalAI.Character
         private float stopElapsed;
         private const float ArrivalTolerance = 0.035f;
         private const float StopDuration = 0.30f;
+        // Pace at which the walk loop plays at its own speed.
+        private const float WalkSpeed = 0.93f;
+        private const float HaltDistance = 0.9f;
         private const float SharpAngle = 70f;
         private const float CloseDistance = 0.15f;
         private const float BlockedTolerance = 0.02f;
@@ -162,6 +167,7 @@ namespace PersonalAI.Character
         public bool MoveTo(Vector3 target)
         {
             var replaced = BeginCommand(target);
+            halting = false;
             alignOnly = false;
             tightCorner = false;
             pivoted = false;
@@ -251,21 +257,58 @@ namespace PersonalAI.Character
         public bool Cancel()
         {
             if (!Active) return false;
-            Stop(MoveState.Cancelled);
+            if (!Halt(MoveState.Cancelled)) Stop(MoveState.Cancelled);
             return true;
+        }
+
+        // Ends the walk with its last steps, away from any goal. Without room for them the caller stops at once.
+        private bool Halt(MoveState outcome)
+        {
+            if (!halting)
+            {
+                var forward = motor.transform.forward;
+                if (Arriving && travel - covered < HaltDistance && WalkRoute.Clear(Position, ResolvedTarget)) stopPoint = ResolvedTarget;
+                else if (walking && step == null && ChooseHalt(out float length) != null) stopPoint = Position + forward * length;
+                else return false;
+            }
+            halting = true;
+            upcoming = null;
+            result = outcome;
+            State = MoveState.Stopping;
+            return true;
+        }
+
+        // The last steps that bring the walk to a stand soonest.
+        private WalkTurnSet.Step ChooseHalt(out float length)
+        {
+            WalkTurnSet.Step chosen = null;
+            length = float.PositiveInfinity;
+            if (!walkTurn.InLoop) return null;
+            var forward = motor.transform.forward;
+            foreach (var option in walkTurn.Steps)
+            {
+                if (option.walkIn < 0f || !walkTurn.Supports(option)) continue;
+                float ahead = walkTurn.Distance(option);
+                if (ahead + option.natural >= length) continue;
+                float room = WalkRoute.Reach(Position, forward, ahead + option.natural);
+                if (room < ahead + option.shortest) continue;
+                length = room;
+                chosen = option;
+            }
+            return chosen;
         }
 
         private void Fail(string reason)
         {
             Failure = reason;
-            Stop(MoveState.Failed);
+            if (BlockReason != null || !Halt(MoveState.Failed)) Stop(MoveState.Failed);
         }
 
         // Slows down over the same steps whether the goal was reached or the command was cancelled.
         private void Stop(MoveState outcome)
         {
             // Already slowing down. Only the outcome changes.
-            if (State == MoveState.Stopping && stopDistance > 0f || !walking && !walkTurn.enabled && stopDistance > 0f)
+            if (State == MoveState.Stopping && (stopDistance > 0f || halting) || !walking && !walkTurn.enabled && stopDistance > 0f)
             {
                 result = outcome;
                 State = MoveState.Stopping;
@@ -454,7 +497,7 @@ namespace PersonalAI.Character
                     Fail("Unreachable");
                 else
                 {
-                    if (walking) pace = Mathf.Clamp(Speed, 0.2f, speed);
+                    if (walking) pace = Mathf.Clamp(animator.speed * WalkSpeed, 0.2f, speed);
                     State = MoveState.Starting;
                 }
             }
@@ -509,6 +552,12 @@ namespace PersonalAI.Character
         {
             bool arrived = Arriving;
             step = null;
+            if (halting)
+            {
+                halting = false;
+                Stop(result);
+                return;
+            }
             if (arrived)
             {
                 Stop(MoveState.Arrived);
@@ -531,6 +580,7 @@ namespace PersonalAI.Character
             if (!Active || Time.time - progressTime < StuckTime) return;
             progressTime = Time.time;
             bool stopping = State == MoveState.Stopping;
+            halting = false;
             Block("NoProgress");
             if (!stopping) return;
             stopDistance = 0f;
@@ -540,6 +590,11 @@ namespace PersonalAI.Character
         private void OnAnimatorMove()
         {
             if (Time.deltaTime <= 0f) return;
+            if (halting)
+            {
+                FollowHalt();
+                return;
+            }
             if (step != null)
             {
                 FollowStep();
@@ -605,7 +660,7 @@ namespace PersonalAI.Character
             float desired = Mathf.Min(speed, Mathf.Sqrt(2f * acceleration * remaining));
             desired *= Mathf.Lerp(1f, 0.45f, Mathf.Abs(angle) / 65f);
             pace = Mathf.MoveTowards(pace, desired, acceleration * Time.deltaTime);
-            animator.speed = Mathf.Clamp(pace / 0.93f, 0.25f, 1.2f);
+            animator.speed = Mathf.Clamp(pace / WalkSpeed, 0.25f, 1.2f);
             float distance = Vector3.ProjectOnPlane(animator.deltaPosition, Vector3.up).magnitude;
             if (animator.IsInTransition(0) || animator.GetCurrentAnimatorStateInfo(0).normalizedTime < 0.35f)
                 distance = Mathf.Min(distance, (Speed + acceleration * Time.deltaTime) * Time.deltaTime);
@@ -658,7 +713,6 @@ namespace PersonalAI.Character
         private void FollowStep()
         {
             var actor = motor.transform;
-            animator.speed = Mathf.MoveTowards(animator.speed, 1f, 2f * Time.deltaTime);
             float distance = Mathf.Max(0f, Vector3.Dot(animator.deltaPosition, actor.forward));
             float left = travel - covered;
             covered += distance;
@@ -689,6 +743,34 @@ namespace PersonalAI.Character
                 remaining = float.PositiveInfinity;
             }
             Walk(angle, distance, remaining, maxDegrees);
+        }
+
+        private void FollowHalt()
+        {
+            bool clear = true;
+            if (step == null)
+            {
+                var last = ChooseHalt(out float length);
+                clear = last != null;
+                if (clear) stopPoint = Position + motor.transform.forward * length;
+                if (clear && walkTurn.Wait(last) <= Time.deltaTime)
+                {
+                    BeginStep(last, length - walkTurn.Distance(last));
+                    State = MoveState.Stopping;
+                }
+            }
+            float distance = Mathf.Max(0f, Vector3.Dot(animator.deltaPosition, motor.transform.forward));
+            var goal = new Vector3(stopPoint.x, Position.y, stopPoint.z);
+            var next = Vector3.MoveTowards(Position, goal, distance);
+            if (clear && WalkRoute.Clear(Position, next))
+            {
+                Advance(next, motor.transform.rotation);
+                return;
+            }
+            // Something moved into the way.
+            halting = false;
+            Stop(result);
+            Settle();
         }
 
         private void FollowClip()
@@ -746,7 +828,7 @@ namespace PersonalAI.Character
             if (turn) turn.Cancel();
             if (walkTurn) walkTurn.Cancel();
             if (animator) animator.speed = 1f;
-            walking = false;
+            walking = halting = false;
             step = null;
             stopDistance = 0f;
             Speed = 0f;
