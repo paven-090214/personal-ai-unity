@@ -14,16 +14,22 @@ namespace PersonalAI.Character
         public readonly Vector3 RequestedTarget;
         public readonly Vector3 ResolvedTarget;
         public readonly Vector3 FinalPosition;
+        // Degrees clockwise from the world's z axis. There is no requested heading when the caller left it open.
+        public readonly float? RequestedHeading;
+        public readonly float FinalHeading;
         public readonly MoveState State;
         public readonly float Duration;
         public readonly string Reason;
 
-        public MoveResult(int commandId, Vector3 requested, Vector3 resolved, Vector3 final, MoveState state, float duration, string reason)
+        public MoveResult(int commandId, Vector3 requested, Vector3 resolved, Vector3 final,
+            float? requestedHeading, float finalHeading, MoveState state, float duration, string reason)
         {
             CommandId = commandId;
             RequestedTarget = requested;
             ResolvedTarget = resolved;
             FinalPosition = final;
+            RequestedHeading = requestedHeading;
+            FinalHeading = finalHeading;
             State = state;
             Duration = duration;
             Reason = reason;
@@ -62,10 +68,16 @@ namespace PersonalAI.Character
         private float started;
         private float stopElapsed;
         private const float ArrivalTolerance = 0.035f;
+        // Closer headings are not worth taking steps for.
+        private const float HeadingTolerance = 3f;
+        private const int MaxAlignments = 3;
         private const float StopDuration = 0.30f;
         // Pace at which the walk loop plays at its own speed.
         private const float WalkSpeed = 0.93f;
-        private const float HaltDistance = 0.9f;
+        // A walk cancelled this close to its goal finishes there. It is about as far as a cancelled walk goes at most.
+        private const float HaltDistance = 1.3f;
+        // Kept above the shortest last steps, so rounding cannot rule them out.
+        private const float HaltMargin = 0.03f;
         // Closer goals are faced on the spot, so the steps do not pass them.
         private const float PivotRoom = 0.8f;
         private const float SharpAngle = 70f;
@@ -78,7 +90,8 @@ namespace PersonalAI.Character
         private float progressTime;
         private bool walking;
         private bool alignOnly;
-        private Quaternion goalHeading;
+        private bool stayOnSpot;
+        private int alignments;
         private bool tightCorner;
         private Vector3 lastPivot;
         private bool pivoted;
@@ -87,6 +100,9 @@ namespace PersonalAI.Character
         public Vector3 Position => motor.transform.position;
         public Vector3 RequestedTarget { get; private set; }
         public Vector3 ResolvedTarget { get; private set; }
+        public float? RequestedHeading { get; private set; }
+        public float Heading => motor.transform.eulerAngles.y;
+        private float HeadingLeft => RequestedHeading.HasValue ? Mathf.DeltaAngle(Heading, RequestedHeading.Value) : 0f;
         public string Failure { get; private set; }
         public float Speed { get; private set; }
         public int CommandId { get; private set; }
@@ -168,9 +184,10 @@ namespace PersonalAI.Character
             Stop(MoveState.Starting);
         }
 
-        public bool MoveTo(Vector3 target)
+        // With a heading, Kei turns to it on the spot after reaching the target.
+        public bool MoveTo(Vector3 target, float? heading = null)
         {
-            var replaced = BeginCommand(target);
+            var replaced = BeginCommand(target, heading);
             halting = false;
             alignOnly = false;
             tightCorner = false;
@@ -204,6 +221,7 @@ namespace PersonalAI.Character
             if (Active) return;
             motor.ApplyPose(start.position, start.rotation);
             RequestedTarget = ResolvedTarget = start.position;
+            RequestedHeading = null;
             Failure = BlockReason = null;
             State = MoveState.Idle;
             Speed = 0f;
@@ -215,24 +233,26 @@ namespace PersonalAI.Character
             if (posture) posture.WalkingBlend = 0f;
         }
 
-        // Takes two or three steps while turning, on the spot when there is no room to move.
-        public bool Turn(float degrees)
+        // Takes two or three steps while turning. They stay on the spot when asked to, or when there is no room to move.
+        public bool Turn(float degrees, bool onSpot = false)
         {
             if (Active) return false;
-            BeginCommand(Position);
-            alignOnly = true;
             degrees = Mathf.Clamp(degrees, -180f, 180f);
-            goalHeading = Quaternion.AngleAxis(degrees, Vector3.up) * motor.transform.rotation;
-            BeginTurn(degrees);
+            BeginCommand(Position, Mathf.Repeat(Heading + degrees, 360f));
+            alignOnly = true;
+            stayOnSpot = onSpot;
+            BeginTurn(degrees, onSpot);
             return true;
         }
 
-        private MoveResult? BeginCommand(Vector3 target)
+        private MoveResult? BeginCommand(Vector3 target, float? heading)
         {
             MoveResult? replaced = null;
             if (Active) replaced = Report(MoveState.Cancelled, "Replaced");
             CommandId++;
             RequestedTarget = ResolvedTarget = target;
+            RequestedHeading = heading;
+            alignments = 0;
             Failure = BlockReason = null;
             started = progressTime = Time.time;
             upcoming = null;
@@ -243,7 +263,8 @@ namespace PersonalAI.Character
         {
             LastCommandId = CommandId;
             LastResult = outcome;
-            return new MoveResult(CommandId, RequestedTarget, ResolvedTarget, Position, outcome, Time.time - started, reason);
+            return new MoveResult(CommandId, RequestedTarget, ResolvedTarget, Position,
+                RequestedHeading, Heading, outcome, Time.time - started, reason);
         }
 
         private void Finish(MoveState outcome)
@@ -287,8 +308,9 @@ namespace PersonalAI.Character
             {
                 if (option.walkIn < 0f || !walkTurn.Supports(option)) continue;
                 float ahead = walkTurn.Distance(option);
-                if (ahead + option.natural >= length) continue;
-                float room = WalkRoute.Reach(Position, forward, ahead + option.natural);
+                float wanted = ahead + option.shortest + HaltMargin;
+                if (wanted >= length) continue;
+                float room = WalkRoute.Reach(Position, forward, wanted);
                 if (room < ahead + option.shortest) continue;
                 length = room;
                 chosen = option;
@@ -336,9 +358,9 @@ namespace PersonalAI.Character
         }
 
         // A turn towards a goal aims from the place where the steps end.
-        private bool BeginPivot(float angle, bool toGoal)
+        private bool BeginPivot(float angle, bool toGoal, bool onSpot)
         {
-            for (float room = tightCorner ? 0f : 1f; room >= 0f; room--)
+            for (float room = onSpot ? 0f : 1f; room >= 0f; room--)
             {
                 float degrees = angle;
                 var pivot = walkTurn.Pivot(degrees, room);
@@ -362,9 +384,9 @@ namespace PersonalAI.Character
             return false;
         }
 
-        private void BeginTurn(float angle)
+        private void BeginTurn(float angle, bool onSpot = false)
         {
-            bool started = BeginPivot(angle, !alignOnly);
+            bool started = BeginPivot(angle, !alignOnly, onSpot || tightCorner);
             tightCorner = false;
             if (started) return;
             // Without the local clips.
@@ -543,8 +565,18 @@ namespace PersonalAI.Character
                         Failure = "OutsideTolerance";
                         result = MoveState.Failed;
                     }
+                    else if (result == MoveState.Arrived && Mathf.Abs(HeadingLeft) > HeadingTolerance)
+                    {
+                        if (alignments++ < MaxAlignments)
+                        {
+                            BeginTurn(HeadingLeft, true);
+                            return;
+                        }
+                        Failure = "WrongHeading";
+                        result = MoveState.Failed;
+                    }
                     if (result != MoveState.Starting) Finish(result);
-                    else if (alignOnly) BeginTurn(Vector3.SignedAngle(motor.transform.forward, goalHeading * Vector3.forward, Vector3.up));
+                    else if (alignOnly) BeginTurn(HeadingLeft, stayOnSpot);
                     else if (PlanRoute()) State = result;
                     else Fail("Unreachable");
                 }

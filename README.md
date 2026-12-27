@@ -112,10 +112,10 @@ Git에서 관리하는 `Assets/Scenes/Office.unity`는 구매 에셋 없이 열�
 - `Assets/Private/Scenes/KeiWalk.unity`에서 Play → Game을 열면 두 주기 보행이 시작된다. 대기, 직선 걷기, 방향 전환을 고르고 직선 걷기에서는 출발·정지, 연속 걷기, 10초 이상을 선택한다. 일시 정지, 0.5배속, 반복, 머리 물리를 전환할 수 있다. 격자 한 칸은 25cm다.
 - 걷는 동작은 `KeiCasual`, 서 있는 자세는 `KeiStand` 한 가지씩만 사용하고 출발·정지 클립이 둘을 잇는다. 두 클립은 로컬 `Assets/Private/Resources/`에 있다.
 - **방향 전환**은 걸으며 도는 턴만 사용한다. 좌·우 90°는 두 걸음, 180°는 세 걸음에 돈다. 왼쪽 버튼을 누르면 **서서 바로 턴**, 걷다가 돌고 멈추는 **걷다가 턴**, 돌고 나서도 걷는 **계속 걷기**, 두세 걸음으로 작게 도는 **제자리 턴** 순서로 바뀐다. 위쪽의 45°는 카메라 시점이다. 로컬 턴 클립이 없으면 이 메뉴는 동작하지 않는다.
-- 사무실 이동의 턴 영상은 `Private/OfficeTurn.mp4`, 출발·정지 영상은 `Private/StartStop.mp4`, 흔들림을 고친 뒤의 정면 영상은 `Private/StopFix.mp4`, 제자리 턴 영상은 `Private/PivotTurn.mp4`, Follow 카메라 영상은 `Private/CameraFollow.mp4`에 있다.
+- 사무실 이동의 턴 영상은 `Private/OfficeTurn.mp4`, 출발·정지 영상은 `Private/StartStop.mp4`, 흔들림을 고친 뒤의 정면 영상은 `Private/StopFix.mp4`, 제자리 턴 영상은 `Private/PivotTurn.mp4`, Follow 카메라 영상은 `Private/CameraFollow.mp4`, 서 있을 때의 떨림 전후 비교는 `Private/IdleCalm.mp4`에 있다.
 - 구매 에셋 없이 이동과 카메라 코드를 시험하려면 Unity에서 Window → General → Test Runner → PlayMode → Run All을 누른다.
 - 동작은 [ACCAD / The Ohio State University의 Open Motion Project](https://accad.osu.edu/research/motion-lab/mocap-system-and-data) Female 1 자료를 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)에 따라 발췌하고 케이에 맞게 변환했다. 변환 내역은 로컬 `Assets/Animations/ACCAD/NOTICE.txt`에 있다.
 - 예전 비교 씬 5개, 방향키로 움직이던 Office 씬과 사용하지 않는 클립은 로컬 `Private/Unused_2026-12-27/`에 보관한다.
-- 2단계 진행 중. 사무실 검증 씬에서 경로 탐색, 곡선 보행과 목적지 변경을 시험한다. 머리카락과 의상 개선은 병행한다. Fixed ↔ Follow 카메라를 추가했다. 다음 순서는 대기 중 떨림과 도착 방향·취소 점검, 의자에 앉기와 일어나기다. 세부 작업은 [다음 세션에서 할 일](docs/todo.md#다음-세션에서-할-일)에 있다.
+- 2단계 진행 중. 사무실 검증 씬에서 경로 탐색, 곡선 보행과 목적지 변경을 시험한다. 머리카락과 의상 개선은 병행한다. Fixed ↔ Follow 카메라를 추가했다. 대기 중 떨림을 줄이고 도착 방향과 취소 거리를 고쳤다. 다음 순서는 소파에 앉기와 일어나기이며 계획만 세웠다. 세부 작업은 [다음 세션에서 할 일](docs/todo.md#다음-세션에서-할-일)에 있다.
 - Unity 6000.1.4f1에서 패키지 설치, 컴파일, Office 씬 Play 및 재열기를 검증했다.
 - [검증 결과](docs/done.md)와 [남은 작업](docs/todo.md)을 참고한다.

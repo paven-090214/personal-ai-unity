@@ -94,6 +94,12 @@ namespace PersonalAI.Tests
             last.AddChild(Clip(0.25f, 0f, 2f, false), 0.5f);
             last.AddChild(Clip(0.75f, 0f, 2f, false), 1.5f);
             machine.AddState("Last").motion = last;
+            // The same quarter turn on the spot or travelling.
+            var pivot = new BlendTree { blendParameter = "Travel", useAutomaticThresholds = false };
+            created.Add(pivot);
+            pivot.AddChild(Clip(0f, 90f, 2f), 0f);
+            pivot.AddChild(Clip(0.5f, 90f, 2f), 1f);
+            machine.AddState("Pivot").motion = pivot;
             return controller;
         }
 
@@ -128,9 +134,9 @@ namespace PersonalAI.Tests
             for (int i = 1; i < path.Length; i++)
                 path[i] = path[i - 1] + Quaternion.Euler(0f, (i - 0.5f) * 4.5f, 0f) * Vector3.forward * 0.05f;
             set.turns = new[] { new WalkTurnSet.Turn { state = "Arc", angle = 90f, path = path } };
-            // The same clip serves a commanded quarter turn. Other angles turn without clips.
+            // A commanded quarter turn follows the same path. Other angles turn without clips.
             var arc = new WalkTurnSet.Arc { angle = 90f, path = path };
-            set.pivots = new[] { new WalkTurnSet.Pivot { state = "Arc", smallest = 89f, largest = 91f, arcs = new[] { arc, arc } } };
+            set.pivots = new[] { new WalkTurnSet.Pivot { state = "Pivot", smallest = 89f, largest = 91f, arcs = new[] { arc, arc } } };
             return set;
         }
 
@@ -414,6 +420,83 @@ namespace PersonalAI.Tests
             yield return Finish();
             Assert.AreEqual(MoveState.Arrived, walker.State);
             Assert.Less(Vector3.Distance(walker.Position, target), 0.035f);
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator FacesTheRequestedHeadingAtTheTarget()
+        {
+            yield return null;
+            var target = new Vector3(1f, 0f, 3f);
+            Assert.IsTrue(walker.MoveTo(target, 200f));
+            yield return Finish();
+            Assert.AreEqual(1, results.Count);
+            Assert.AreEqual(MoveState.Arrived, results[0].State);
+            Assert.AreEqual(200f, results[0].RequestedHeading);
+            Assert.AreEqual(200f, results[0].FinalHeading, 1f);
+            Assert.AreEqual(200f, walker.Heading, 1f);
+            Assert.Less(Vector3.Distance(walker.Position, target), 0.035f);
+            // Without a heading, Kei keeps the heading of the walk.
+            walker.MoveTo(new Vector3(1f, 0f, 0f));
+            yield return Finish();
+            Assert.IsNull(results[1].RequestedHeading);
+            Assert.AreEqual(180f, results[1].FinalHeading, 5f);
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator TurnsOnTheSpotWhenAsked()
+        {
+            yield return null;
+            var start = walker.Position;
+            walker.Turn(90f);
+            yield return Finish();
+            Assert.AreEqual(90f, results[0].FinalHeading, 1f);
+            Assert.Greater(Vector3.Distance(start, walker.Position), 0.3f);
+            // There is as much room for this one.
+            start = walker.Position;
+            Assert.IsTrue(walker.Turn(90f, true));
+            yield return Finish();
+            Assert.AreEqual(MoveState.Arrived, results[1].State);
+            Assert.AreEqual(180f, results[1].RequestedHeading.Value, 1f);
+            Assert.AreEqual(180f, results[1].FinalHeading, 1f);
+            Assert.Less(Vector3.Distance(start, walker.Position), 0.01f);
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator CancelWhileFacingReportsTheHeadingReached()
+        {
+            yield return null;
+            var target = new Vector3(0f, 0f, -2f);
+            walker.MoveTo(target, 90f);
+            float end = Time.time + 20f;
+            while (walker.State != MoveState.Turning)
+            {
+                Assert.Less(Time.time, end, "Kei did not turn in time.");
+                yield return null;
+            }
+            yield return Wait(0.8f);
+            Assert.IsTrue(walker.Cancel());
+            yield return Finish();
+            Assert.AreEqual(1, results.Count);
+            Assert.AreEqual(MoveState.Cancelled, results[0].State);
+            Assert.AreEqual(90f, results[0].RequestedHeading);
+            Assert.That(results[0].FinalHeading, Is.InRange(10f, 80f));
+            Assert.Less(Vector3.Distance(walker.Position, target), 0.035f);
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator CancelledWalkTakesTheShortestLastSteps()
+        {
+            yield return null;
+            UseLastSteps();
+            walker.MoveTo(new Vector3(0f, 0f, 4f));
+            yield return Wait(2f);
+            float phase = walker.GetComponent<Animator>().GetCurrentAnimatorStateInfo(0).normalizedTime % 1f;
+            var from = walker.Position;
+            walker.Cancel();
+            yield return Finish();
+            Assert.AreEqual(MoveState.Cancelled, results[0].State);
+            float untilStep = (1f - phase) * clips.stride;
+            Assert.AreEqual(untilStep + 0.5f, Vector3.Distance(from, walker.Position), 0.08f);
         }
 
         [UnityTest, Timeout(30000)]

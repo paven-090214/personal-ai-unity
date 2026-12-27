@@ -90,6 +90,7 @@ namespace PersonalAI.Diagnostics
             return actor.Failure switch
             {
                 "OutsideTolerance" => "도착 오차 초과",
+                "WrongHeading" => "도착 방향 맞추기 실패",
                 "Blocked" => actor.BlockReason switch
                 {
                     "RepeatedTurn" => "경로 차단 · 같은 위치에서 회전 반복",
