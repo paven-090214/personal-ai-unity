@@ -92,6 +92,7 @@ namespace PersonalAI.Diagnostics
                 {
                     "RepeatedTurn" => "경로 차단 · 같은 위치에서 회전 반복",
                     "StopBoundary" => "경로 차단 · 감속 중 경계 접촉",
+                    "NoProgress" => "중단 · 3초 동안 움직이지 못함",
                     _ => "경로 차단 · 통행 경계"
                 },
                 _ => "도달 불가 · 경로 없음"

@@ -4,13 +4,14 @@ using UnityEngine;
 
 namespace PersonalAI.Character
 {
-    // Turns by walking through a small arc. Each clip starts and ends in Stand or in the walk loop,
+    // Plays the walking turns, starts and stops. Each clip starts and ends in Stand or in the walk loop,
     // with the feet already planted for Kei, and carries the travel and heading as root motion.
     [RequireComponent(typeof(Animator))]
     public sealed class WalkTurn : MonoBehaviour
     {
         // The poses already match at both ends. The fade only absorbs the idle sway and posture.
         private const float BlendTime = 0.12f;
+        private static readonly int Travel = Animator.StringToHash("Travel");
         private Animator animator;
         private CharacterMotor motor;
         private WalkTurnSet set;
@@ -24,23 +25,55 @@ namespace PersonalAI.Character
         // The clips are local assets, so there may be none.
         public IReadOnlyList<WalkTurnSet.Turn> Turns => set ? set.turns : Array.Empty<WalkTurnSet.Turn>();
 
+        // Straight walks that begin or end in Stand.
+        public IReadOnlyList<WalkTurnSet.Step> Steps => set ? set.steps : Array.Empty<WalkTurnSet.Step>();
+        // Seconds into the current clip.
+        public float Elapsed
+        {
+            get
+            {
+                var current = animator.GetCurrentAnimatorStateInfo(0);
+                if (current.shortNameHash != state) current = animator.GetNextAnimatorStateInfo(0);
+                return current.shortNameHash == state ? current.normalizedTime * current.length : 0f;
+            }
+        }
+        // Turns can only take over while the walk loop plays on its own.
+        public bool InLoop => !animator.IsInTransition(0) && animator.GetCurrentAnimatorStateInfo(0).IsName("Casual");
+
         private void Awake()
         {
             animator = GetComponent<Animator>();
             motor = GetComponentInParent<CharacterMotor>();
-            set = Resources.Load<WalkTurnSet>("KeiTurns");
+            if (!set) set = Resources.Load<WalkTurnSet>("KeiTurns");
             enabled = false;
         }
+
+        // Replaces the local clips, for example in tests.
+        public void Use(WalkTurnSet other) => set = other;
 
         // The animator in use may not contain the local clips.
         public bool Supports(WalkTurnSet.Turn next) => animator.HasState(0, Animator.StringToHash(next.state));
 
-        // Seconds until the walk loop reaches the step where this turn takes over.
-        public float Wait(WalkTurnSet.Turn next)
+        // Share of the walk loop left until the step where this clip takes over.
+        private float Ahead(WalkTurnSet.Turn next)
         {
-            var current = animator.GetCurrentAnimatorStateInfo(0);
-            if (animator.IsInTransition(0) || !current.IsName("Casual")) return float.PositiveInfinity;
-            return Mathf.Repeat(next.walkIn - current.normalizedTime, 1f) * set.cycle;
+            if (!InLoop) return float.PositiveInfinity;
+            return Mathf.Repeat(next.walkIn - animator.GetCurrentAnimatorStateInfo(0).normalizedTime, 1f);
+        }
+
+        // Real seconds until then. A slower walk reaches the step later.
+        public float Wait(WalkTurnSet.Turn next) => Ahead(next) * set.cycle / Mathf.Max(animator.speed, 0.01f);
+
+        // Metres until then. The feet cover the same ground at any speed.
+        public float Distance(WalkTurnSet.Turn next) => Ahead(next) * set.stride;
+        public float Stride => set.stride;
+
+        public void Begin(WalkTurnSet.Step next, float travel)
+        {
+            float speed = animator.speed;
+            animator.SetFloat(Travel, travel);
+            Begin(next);
+            animator.speed = speed;
         }
 
         public void Begin(WalkTurnSet.Turn next)
@@ -73,10 +106,12 @@ namespace PersonalAI.Character
                 else animator.CrossFadeInFixedTime("Stand", BlendTime);
             }
             leaving += Time.deltaTime;
+            if (leaving >= BlendTime) enabled = false;
+            // Straight walks may be steered on the way.
+            if (turn is WalkTurnSet.Step) return;
             // The blends drop a fraction of a degree of the clip's rotation.
             var actor = motor.transform;
             motor.ApplyPose(actor.position, Quaternion.Slerp(actor.rotation, heading, leaving / BlendTime));
-            if (leaving >= BlendTime) enabled = false;
         }
     }
 }

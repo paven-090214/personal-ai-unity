@@ -17,7 +17,8 @@ namespace PersonalAI.Diagnostics
         private static readonly string[] Actions = { "대기", "직선 걷기", "방향 전환" };
         private static readonly string[] Views = { "Fixed", "정면", "측면", "45°", "후면", "격자 고정" };
         private static readonly string[] Modes = { "출발·정지", "연속 걷기", "10초 이상" };
-        private static readonly float[] ExitTimes = { 0.84f, 1.84f, 9.2f };
+        // Walk loops to play before the last steps begin.
+        private static readonly float[] ExitTimes = { 0f, 1.9f, 8f };
         private static readonly string[] TurnStarts = { "서서 바로 턴", "걷다가 턴", "계속 걷기" };
         private static readonly string[] TurnNames = { "좌 90°", "우 90°", "180°" };
         private static readonly string[] TurnClips = { "TurnLeft90", "TurnRight90", "Turn180" };
@@ -28,6 +29,7 @@ namespace PersonalAI.Diagnostics
         private int action = Walk, mode = 1, view;
         private int turnStart, turnChoice = 2;
         private WalkTurnSet.Turn passing;
+        private bool ending;
         private float elapsed;
         private bool repeat, paused, slow, hidePanel, restartRequested;
         private bool hairEnabled = true, updateHair;
@@ -129,20 +131,40 @@ namespace PersonalAI.Diagnostics
 
         private void UpdateWalk()
         {
-            if (animator.IsInTransition(0)) return;
             if (phase == Phase.Ready && elapsed >= 0.8f)
             {
                 phase = Phase.Moving;
-                animator.CrossFadeInFixedTime("Casual", 0.24f, 0, 0f);
+                ending = mode == 0;
+                BeginStep(ending ? "MediumWalk" : "Start");
             }
-            else if (phase == Phase.Moving && animator.GetCurrentAnimatorStateInfo(0).normalizedTime >= ExitTimes[mode])
+            else if (phase == Phase.Moving && Stopped(ExitTimes[mode]))
             {
                 phase = Phase.Settling;
                 elapsed = 0f;
-                animator.CrossFadeInFixedTime("Stand", 0.30f, 0, 0f);
             }
             else if (phase == Phase.Settling && repeat && elapsed >= 1.2f)
                 Restart();
+        }
+
+        private void BeginStep(string state)
+        {
+            foreach (var step in walkTurn.Steps)
+                if (step.state == state) walkTurn.Begin(step, step.natural);
+        }
+
+        // Takes the last steps on the next matching step once enough loops have played.
+        private bool Stopped(float loops)
+        {
+            if (ending) return walkTurn.Complete && !walkTurn.enabled;
+            if (!walkTurn.InLoop || animator.GetCurrentAnimatorStateInfo(0).normalizedTime < loops) return false;
+            foreach (var step in walkTurn.Steps)
+            {
+                if (!step.state.StartsWith("Stop") || walkTurn.Wait(step) > Time.deltaTime) continue;
+                walkTurn.Begin(step, step.natural);
+                ending = true;
+                break;
+            }
+            return false;
         }
 
         private void UpdateTurn()
@@ -155,7 +177,6 @@ namespace PersonalAI.Diagnostics
             }
             else if (phase == Phase.Moving && (turnStart == 2 ? PassedTurn() : walkTurn.Complete))
             {
-                if (turnStart == 2) animator.CrossFadeInFixedTime("Stand", 0.30f);
                 phase = Phase.Settling;
                 elapsed = 0f;
             }
@@ -166,7 +187,8 @@ namespace PersonalAI.Diagnostics
         private void BeginTurn()
         {
             passing = null;
-            if (turnStart == 2) animator.CrossFadeInFixedTime("Casual", 0.24f, 0, 0f);
+            ending = false;
+            if (turnStart == 2) BeginStep("Start");
             else walkTurn.Begin(FindTurn((turnStart == 1 ? "Walk" : "") + TurnClips[turnChoice]));
         }
 
@@ -180,10 +202,8 @@ namespace PersonalAI.Diagnostics
         // Walk one cycle, turn on the matching step and walk another cycle before stopping.
         private bool PassedTurn()
         {
-            var state = animator.GetCurrentAnimatorStateInfo(0);
-            if (passing != null)
-                return walkTurn.Complete && !walkTurn.enabled && state.IsName("Casual") && state.normalizedTime > 1.6f;
-            if (elapsed < 1.8f) return false;
+            if (passing != null) return Stopped(0.9f);
+            if (elapsed < 1.8f || !walkTurn.InLoop) return false;
             foreach (var turn in walkTurn.Turns)
             {
                 bool matches = Mathf.Approximately(turn.angle, TurnAngles[turnChoice]) && turn.walkIn >= 0f;

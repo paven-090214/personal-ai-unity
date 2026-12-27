@@ -2,6 +2,10 @@ using UnityEngine;
 
 namespace PersonalAI.Character
 {
+    // Corrections made for standing and walking. An action such as sitting turns off the ones it conflicts with.
+    [System.Flags]
+    public enum PostureParts { None = 0, Body = 1, Head = 2, Ground = 4, Hands = 8, All = 15 }
+
     [RequireComponent(typeof(Animator))]
     public sealed class KeiPosture : MonoBehaviour
     {
@@ -14,7 +18,9 @@ namespace PersonalAI.Character
         private readonly Transform[] soleBones = new Transform[6];
         private readonly Vector3[] solePoints = new Vector3[6];
         private bool solesKnown;
-        public bool RelaxHands { get; set; } = true;
+        private const float FadeTime = 0.25f;
+        public PostureParts Active { get; set; } = PostureParts.All;
+        private float body = 1f, gaze = 1f, ground = 1f, hands = 1f;
         public float WalkingBlend { get; set; }
         private Transform leftArm, rightArm;
         private readonly Transform[] fingers = new Transform[8];
@@ -62,7 +68,7 @@ namespace PersonalAI.Character
         {
             // Resolve the pelvis before the legs are solved, so the final pose cannot move planted feet.
             float hipExcess = Mathf.Min(0f, Tilt(hips) + 6f);
-            animator.bodyRotation = Quaternion.AngleAxis(hipExcess * WalkingBlend * 0.3f, actor.forward) * animator.bodyRotation;
+            animator.bodyRotation = Quaternion.AngleAxis(hipExcess * WalkingBlend * body * 0.3f, actor.forward) * animator.bodyRotation;
         }
 
         private float Floor => transform.position.y - FloorDepth;
@@ -102,17 +108,26 @@ namespace PersonalAI.Character
             float lowest = Floor;
             for (int i = 0; i < soleBones.Length; i++)
                 lowest = Mathf.Min(lowest, soleBones[i].TransformPoint(solePoints[i]).y);
-            hips.position += Vector3.up * (Floor - lowest);
+            hips.position += Vector3.up * ((Floor - lowest) * ground);
+        }
+
+        private void Fade(ref float weight, PostureParts part)
+        {
+            weight = Mathf.MoveTowards(weight, (Active & part) != 0 ? 1f : 0f, Time.deltaTime / FadeTime);
         }
 
         private void LateUpdate()
         {
+            Fade(ref body, PostureParts.Body);
+            Fade(ref gaze, PostureParts.Head);
+            Fade(ref ground, PostureParts.Ground);
+            Fade(ref hands, PostureParts.Hands);
             KeepAboveFloor();
             float spineExcess = Mathf.Min(0f, Tilt(spine) + 5f);
-            spine.rotation = Quaternion.AngleAxis(spineExcess * WalkingBlend * 0.25f, actor.forward) * spine.rotation;
+            spine.rotation = Quaternion.AngleAxis(spineExcess * WalkingBlend * body * 0.25f, actor.forward) * spine.rotation;
             float tilt = Tilt(head);
             float excess = tilt - Mathf.Clamp(tilt, -4f, 4f);
-            head.rotation = Quaternion.AngleAxis(excess * 0.55f, actor.forward) * head.rotation;
+            head.rotation = Quaternion.AngleAxis(excess * gaze * 0.55f, actor.forward) * head.rotation;
             if (!turn) turn = GetComponent<StepTurn>();
             if (turn && turn.enabled)
             {
@@ -125,7 +140,7 @@ namespace PersonalAI.Character
                 var bone = fingers[i];
                 if (Quaternion.Angle(bone.localRotation, applied[i]) > 0.01f)
                     initial[i] = bone.localRotation;
-                if (!RelaxHands)
+                if (hands <= 0f)
                 {
                     bone.localRotation = applied[i] = initial[i];
                     continue;
@@ -133,7 +148,7 @@ namespace PersonalAI.Character
                 var arm = i < 4 ? leftArm : rightArm;
                 float swing = Vector3.Dot(arm.GetChild(0).position - arm.position, actor.forward);
                 float curl = 2f + 1.5f * (i % 4) + Mathf.Clamp(swing * 20f, -2f, 2f);
-                applied[i] = initial[i] * Quaternion.AngleAxis(curl, axes[i]);
+                applied[i] = initial[i] * Quaternion.AngleAxis(curl * hands, axes[i]);
                 bone.localRotation = applied[i];
             }
         }
