@@ -33,10 +33,10 @@ namespace PersonalAI.Actions
         }
     }
 
-    // Runs one action at a time and passes the body from walking to sitting and back.
+    // Runs one action at a time and passes the body from walking to sitting and back. Picking things up is in its other file.
     // Sitting down and getting up are separate actions. In between, Kei stays seated and other actions can follow.
     // Looking at something does not need the body, so it runs beside all of these and lasts until Kei is told otherwise.
-    public sealed class ActionExecutor : MonoBehaviour
+    public sealed partial class ActionExecutor : MonoBehaviour
     {
         // How far Kei may stand from the place in front of the seat.
         private const float PlaceTolerance = 0.035f;
@@ -82,9 +82,12 @@ namespace PersonalAI.Actions
         // What Kei was told to look at. She keeps to it while it is out of reach. Null when she looks ahead.
         public SceneObject LookTarget => sight;
         // What her eyes really are on now, or null.
-        public SceneObject LookingAt => sight && gaze.OnTarget ? sight : null;
-        public LookState LookState => !sight ? LookState.Ahead : gaze.OnTarget ? LookState.OnTarget :
-            gaze.InReach || turning ? LookState.Moving : LookState.OutOfReach;
+        public SceneObject LookingAt => Watched && gaze.OnTarget ? Watched : null;
+        public LookState LookState => !sight ? LookState.Ahead : LookingAt == sight ? LookState.OnTarget :
+            Watched != sight || gaze.InReach || turning ? LookState.Moving : LookState.OutOfReach;
+        // Her hands need her eyes for a moment. After that she looks where she was told to again.
+        private SceneObject glance;
+        private SceneObject Watched => glance ? glance : sight;
         // The seat Kei is on or on her way to.
         public Seat Seat => seat;
 
@@ -93,6 +96,7 @@ namespace PersonalAI.Actions
             walker = GetComponentInChildren<OfficeLocomotion>();
             motion = GetComponentInChildren<SitMotion>();
             gaze = GetComponentInChildren<GazeMotion>();
+            hands = GetComponentInChildren<HandMotion>();
         }
 
         private void OnEnable() => walker.Completed += Walked;
@@ -101,6 +105,12 @@ namespace PersonalAI.Actions
         {
             walker.Completed -= Walked;
             StopLooking(ActionStatus.Cancelled, "Disabled");
+            glance = null;
+            if (Handling)
+            {
+                StopHands();
+                return;
+            }
             // On the way to a seat. Once Kei is sitting down she finishes, and the outcome follows when this is enabled again.
             if (!Busy || sitting) return;
             walker.Cancel();
@@ -193,7 +203,7 @@ namespace PersonalAI.Actions
             lookElapsed = lookWaited = 0f;
             StopTurning();
             turned = false;
-            gaze.LookAt(sight ? sight.SightPoint : (Vector3?)null);
+            if (!glance) AimEyes();
             var accepted = new ActionResult(id, kind, target, ActionStatus.Accepted, null, Posture);
             if (replaced.HasValue) Completed?.Invoke(replaced.Value);
             return accepted;
@@ -212,10 +222,12 @@ namespace PersonalAI.Actions
         {
             bool held = !ReferenceEquals(sight, null);
             sight = null;
-            if (gaze) gaze.LookAt(null);
+            if (gaze && !glance) AimEyes();
             if (lookId != null) EndLook(status, reason);
             else if (held) Interrupted?.Invoke(new ActionResult(sightId, "look_at", sightName, ActionStatus.Failed, reason, Posture));
         }
+
+        private void AimEyes() => gaze.LookAt(Watched ? Watched.SightPoint : (Vector3?)null);
 
         private void StopTurning()
         {
@@ -228,10 +240,17 @@ namespace PersonalAI.Actions
         private void UpdateLook()
         {
             if (!ReferenceEquals(sight, null) && !(sight && sight.isActiveAndEnabled)) StopLooking(ActionStatus.Failed, "ObjectGone");
-            if (sight) gaze.Follow(sight.SightPoint);
+            var focus = hands ? hands.Focus : null;
+            if (gaze && !ReferenceEquals(focus, glance))
+            {
+                bool same = Watched == (focus ? focus : sight);
+                glance = focus;
+                if (!same) AimEyes();
+            }
+            if (Watched) gaze.Follow(Watched.SightPoint);
             if (lookId == null) return;
             if (!gaze.Ready) StopLooking(ActionStatus.Failed, "MotionMissing");
-            else if (lookType == "look_ahead" ? gaze.AtRest : gaze.OnTarget && !turning) EndLook(ActionStatus.Succeeded, null);
+            else if (lookType == "look_ahead" ? gaze.AtRest : LookingAt == sight && !turning) EndLook(ActionStatus.Succeeded, null);
             // One action after the other could keep Kei from it for ever.
             else if ((lookWaited += Time.deltaTime) > LookLimit) StopLooking(ActionStatus.Failed, gaze.InReach ? "LookTimeout" : "WaitTimeout");
             // Walking, sitting down and getting up change what is in reach.
@@ -267,10 +286,12 @@ namespace PersonalAI.Actions
                 Quaternion.Angle(seat.transform.rotation, used.rotation) > HeadingTolerance ? "SeatMoved" : null;
         }
 
-        // Only a walk to the seat can be cancelled. Sitting down and getting up take a few seconds and are always finished,
-        // because there is no safe pose halfway. Returns whether the action will end as cancelled.
+        // On the way everything can be cancelled, and picking up or putting down also until the fingers close or open.
+        // Sitting down and getting up take a few seconds and are always finished, because there is no safe pose halfway.
+        // Returns whether the action will end as cancelled.
         public bool Cancel()
         {
+            if (Handling) return CancelHands();
             return Busy && !sitting && failure == null && walker.Cancel();
         }
 
@@ -312,6 +333,11 @@ namespace PersonalAI.Actions
         {
             if (turning && result.CommandId == lookCommand) TurnEnded(result);
             if (!Busy || sitting || result.CommandId != command) return;
+            if (Handling)
+            {
+                ArrivedAtThing(result);
+                return;
+            }
             string reason = failure;
             // The seat may have moved or gone since the walk began. Compare with where it is now, not with the walk's own goal.
             if (reason == null && !(seat && seat.isActiveAndEnabled)) reason = "SeatGone";
@@ -339,6 +365,7 @@ namespace PersonalAI.Actions
 
         private void Update()
         {
+            UpdateHands();
             UpdateLook();
             if (!sitting) return;
             if (motion.Stage == SitStage.Standing) Stood();

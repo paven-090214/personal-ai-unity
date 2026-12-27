@@ -17,14 +17,18 @@ namespace PersonalAI.Diagnostics
         private ObserverCamera observer;
         private Pose origin;
         private bool showPath;
-        private float PanelHeight => (actions && Seat.All.Count > 0 ? 224f : 188f) + (view == ContactView ? 26f : 0f) + (CanLook ? 60f : 0f);
+        private float PanelHeight => (actions && Seat.All.Count > 0 ? 224f : 188f) + (view == ContactView ? 26f : 0f) + (CanLook ? 30f + Rows(sights.Count + 2) * 34f : 0f) +
+            (hands && Grabbable.All.Count > 0 ? (actions.Holding ? Rows(places.Count, PlacesPerRow) : Rows(Grabbable.All.Count)) * 34f : 0f);
+        private const int PerRow = 4, PlacesPerRow = 3;
         private bool CanLook => actions && sights.Count > 0;
         // Only in rooms with a registered seat.
         private ActionExecutor actions;
         private int requests;
         private string refusal;
-        // Everything registered that is not a seat.
+        // Everything registered that is not a seat or a place to put things.
         private readonly List<SceneObject> sights = new List<SceneObject>();
+        private readonly List<RestPlace> places = new List<RestPlace>();
+        private HandMotion hands;
         private string lookProblem;
         private const int FaceView = 5;
         private int fixedMask;
@@ -52,7 +56,9 @@ namespace PersonalAI.Diagnostics
                 actions.Completed += Report;
                 actions.Interrupted += Report;
                 foreach (var item in SceneObject.All)
-                    if (!(item is Seat)) sights.Add(item);
+                    if (item is RestPlace place) places.Add(place);
+                    else if (!(item is Seat)) sights.Add(item);
+                hands = actor.GetComponent<HandMotion>();
             }
             fixedMask = viewCamera.cullingMask;
             fixedSize = viewCamera.orthographicSize;
@@ -175,14 +181,47 @@ namespace PersonalAI.Diagnostics
             GUILayout.EndHorizontal();
         }
 
+        private static int Rows(int buttons, int perRow = PerRow) => (buttons + perRow - 1) / perRow;
+
+        // Begins a new line of buttons when the last one is full.
+        private bool Next(ref int count, string text, int perRow = PerRow)
+        {
+            if (count > 0 && count % perRow == 0)
+            {
+                GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+            }
+            count++;
+            return GUILayout.Button(text, button, GUILayout.Height(30));
+        }
+
         private void LookButtons()
         {
             GUILayout.BeginHorizontal();
             string id = "look-" + requests;
+            int count = 0;
             foreach (var item in sights)
-                if (item && GUILayout.Button(item.Label, button, GUILayout.Height(30))) AskedToLook(actions.LookAt(id, item.Id));
-            if (GUILayout.Button("앞 보기", button, GUILayout.Height(30))) AskedToLook(actions.LookAhead(id));
-            if (GUILayout.Button("얼굴", button, GUILayout.Height(30))) SetView(view == FaceView ? 0 : FaceView);
+                if (Next(ref count, item ? item.Label + " 보기" : "-") && item) AskedToLook(actions.LookAt(id, item.Id));
+            if (Next(ref count, "앞 보기")) AskedToLook(actions.LookAhead(id));
+            if (Next(ref count, "얼굴")) SetView(view == FaceView ? 0 : FaceView);
+            GUILayout.EndHorizontal();
+        }
+
+        private void HandButtons()
+        {
+            GUILayout.BeginHorizontal();
+            GUI.enabled = !actions.Busy;
+            string id = "hand-" + requests;
+            int count = 0;
+            if (actions.Holding)
+            {
+                foreach (var place in places)
+                    if (Next(ref count, place ? place.Label + "에 놓기" : "-", PlacesPerRow) && place) Asked(actions.Place(id, place.Id));
+            }
+            else
+                foreach (var item in Grabbable.All)
+                    if (Next(ref count, item.Label + " 집기")) Asked(actions.PickUp(id, item.Id));
+            GUI.enabled = true;
             GUILayout.EndHorizontal();
         }
 
@@ -241,13 +280,28 @@ namespace PersonalAI.Diagnostics
                     "SeatBlocked" => "앉을 수 없음 · 자리 앞이 막혀 있음",
                     "SeatMoved" => "그만둠 · 가구가 움직임",
                     "SeatGone" => "그만둠 · 가구가 없어짐",
-                    "MotionMissing" => "실행하지 못함 · 앉는 동작이 없음",
+                    "MotionMissing" => "실행하지 못함 · 필요한 동작이 없음",
+                    "OutOfReach" => "할 수 없음 · 손이 닿지 않음",
+                    "ObjectTaken" => "집을 수 없음 · 사용 중",
+                    "ObjectMoved" => "그만둠 · 물건이 움직임",
+                    "ObjectGone" => "그만둠 · 물건이 없어짐",
+                    "PlaceBlocked" => "놓을 수 없음 · 자리에 다른 물건이 있음",
+                    "UnsuitablePlace" => "놓을 수 없음 · 자리가 좁거나 기울어짐",
+                    "PlaceMoved" or "PlaceGone" => "그만둠 · 놓을 자리가 바뀜",
+                    "HandsFull" => "집을 수 없음 · 이미 들고 있음",
+                    "NotStanding" => "할 수 없음 · 먼저 일어나기",
                     "MotionTimeout" => "그만둠 · 동작이 끝나지 않음",
                     "UnsuitableSeat" => "앉을 수 없음 · 맞는 동작이 없는 높이",
                     "Cancelled" or "Replaced" => null,
                     _ => "실행하지 못함 · " + refusal
                 };
             if (actions.Posture == Posture.Sitting) return actions.Busy ? "일어나는 중" : "앉아 있음 · 걸으려면 먼저 일어나기";
+            if (hands && hands.Moving) return hands.Stage switch
+            {
+                HandStage.Lowering or HandStage.Releasing => "내려놓는 중",
+                HandStage.Withdrawing => "손을 거두는 중",
+                _ => "집는 중"
+            };
             return actions.Busy && !actor.Active ? "앉는 중" : null;
         }
 
@@ -272,7 +326,9 @@ namespace PersonalAI.Diagnostics
                     actor.MoveTo(point.position);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("취소", button, GUILayout.Height(30))) actor.Cancel();
+            if (GUILayout.Button("취소", button, GUILayout.Height(30))) {
+                if (!actions || !actions.Cancel()) actor.Cancel();
+            }
             GUI.enabled = !actor.Active;
             if (GUILayout.Button("좌 90°", button, GUILayout.Height(30))) actor.Turn(-90f);
             if (GUILayout.Button("우 90°", button, GUILayout.Height(30))) actor.Turn(90f);
@@ -292,6 +348,7 @@ namespace PersonalAI.Diagnostics
             GUI.enabled = true;
             GUILayout.EndHorizontal();
             if (actions && Seat.All.Count > 0) SeatButtons();
+            if (hands && Grabbable.All.Count > 0) HandButtons();
             if (CanLook) LookButtons();
             string status = SeatText() ?? actor.State switch
             {
@@ -304,7 +361,7 @@ namespace PersonalAI.Diagnostics
                 MoveState.Cancelled => "취소됨",
                 _ => "대기"
             };
-            GUILayout.Label($"{status}  {actor.Speed:F2} m/s", label);
+            GUILayout.Label($"{status}  {actor.Speed:F2} m/s{(actions && actions.Holding ? $" · {actions.Holding.Label} 들고 있음" : null)}", label);
             if (CanLook) GUILayout.Label(LookText(), label);
             if (view == ContactView) GUILayout.Label(ContactText(), label);
             GUILayout.EndArea();

@@ -320,7 +320,7 @@ namespace PersonalAI.Tests
         public IEnumerator BlinksNowAndThenAndWhenLookingElsewhere()
         {
             yield return null;
-            float shut = 0f, last = 0f, end = Time.time + 20f;
+            float shut = Time.time, last = 0f, end = Time.time + 20f;
             var pauses = new List<float>();
             while (Time.time < end)
             {
