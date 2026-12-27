@@ -9,6 +9,11 @@ namespace PersonalAI.Character
         private StepTurn turn;
         private Transform actor, head;
         private Transform hips, spine;
+        // The clips were planted on a floor 10 mm below the model's origin.
+        internal const float FloorDepth = 0.01f;
+        private readonly Transform[] soleBones = new Transform[6];
+        private readonly Vector3[] solePoints = new Vector3[6];
+        private bool solesKnown;
         public bool RelaxHands { get; set; } = true;
         public float WalkingBlend { get; set; }
         private Transform leftArm, rightArm;
@@ -60,8 +65,49 @@ namespace PersonalAI.Character
             animator.bodyRotation = Quaternion.AngleAxis(hipExcess * WalkingBlend * 0.3f, actor.forward) * animator.bodyRotation;
         }
 
+        private float Floor => transform.position.y - FloorDepth;
+
+        // Heel, ball and toe tip of both shoes, taken while standing flat on the floor.
+        private void FindSoles()
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                var foot = animator.GetBoneTransform(i == 0 ? HumanBodyBones.LeftFoot : HumanBodyBones.RightFoot);
+                var toes = animator.GetBoneTransform(i == 0 ? HumanBodyBones.LeftToes : HumanBodyBones.RightToes);
+                if (!foot || !toes) return;
+                var forward = Vector3.ProjectOnPlane(toes.position - foot.position, Vector3.up).normalized;
+                AddSole(i * 3, foot, foot.position - forward * 0.04f);
+                AddSole(i * 3 + 1, foot, toes.position);
+                AddSole(i * 3 + 2, toes, toes.position + forward * 0.06f);
+            }
+            solesKnown = true;
+        }
+
+        private void AddSole(int index, Transform bone, Vector3 point)
+        {
+            point.y = Floor;
+            soleBones[index] = bone;
+            solePoints[index] = bone.InverseTransformPoint(point);
+        }
+
+        // Fading between two poses straightens the legs before the pelvis rises. Raise it with them.
+        private void KeepAboveFloor()
+        {
+            if (!solesKnown)
+            {
+                if (animator.IsInTransition(0) || !animator.GetCurrentAnimatorStateInfo(0).IsName("Stand")) return;
+                FindSoles();
+                return;
+            }
+            float lowest = Floor;
+            for (int i = 0; i < soleBones.Length; i++)
+                lowest = Mathf.Min(lowest, soleBones[i].TransformPoint(solePoints[i]).y);
+            hips.position += Vector3.up * (Floor - lowest);
+        }
+
         private void LateUpdate()
         {
+            KeepAboveFloor();
             float spineExcess = Mathf.Min(0f, Tilt(spine) + 5f);
             spine.rotation = Quaternion.AngleAxis(spineExcess * WalkingBlend * 0.25f, actor.forward) * spine.rotation;
             float tilt = Tilt(head);

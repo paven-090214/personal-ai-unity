@@ -12,7 +12,20 @@ namespace PersonalAI.Character
         private NavMeshData data;
         private NavMeshDataInstance instance;
 
-        private void OnEnable()
+        // Raised after the walkable area changes, so planned routes can be checked again.
+        public static event System.Action Changed;
+
+        private void OnEnable() => Build();
+
+        // Call after furniture moves, appears or disappears.
+        public void Rebuild()
+        {
+            Remove();
+            Build();
+            Changed?.Invoke();
+        }
+
+        private void Build()
         {
             var sources = new List<NavMeshBuildSource> { Box(floor, 0) };
             foreach (var obstacle in furniture)
@@ -39,7 +52,9 @@ namespace PersonalAI.Character
             };
         }
 
-        private void OnDisable()
+        private void OnDisable() => Remove();
+
+        private void Remove()
         {
             if (instance.valid) instance.Remove();
             if (data) Destroy(data);

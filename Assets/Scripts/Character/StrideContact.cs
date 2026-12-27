@@ -36,19 +36,19 @@ namespace PersonalAI.Character
         public FootCorrections Corrections { get; set; } = FootCorrections.All;
         public bool StraightWalk { get; set; }
 
-        // The local retargeted copy shares the original controller's transitions and root motion.
+        // The local retargeted copies share the original controller's transitions and root motion.
         internal static AnimatorOverrideController CalibratedWalk(RuntimeAnimatorController source)
         {
-            var clip = Resources.Load<AnimationClip>("KeiCasual");
-            if (!clip || !source) return null;
+            var walk = Resources.Load<AnimationClip>("KeiCasual");
+            var stand = Resources.Load<AnimationClip>("KeiStand");
+            if (!walk || !stand || !source) return null;
+            var result = new AnimatorOverrideController(source);
             foreach (var original in source.animationClips)
             {
-                if (original.name != "StrideCasual") continue;
-                var result = new AnimatorOverrideController(source);
-                result[original] = clip;
-                return result;
+                if (original.name == "StrideCasual") result[original] = walk;
+                else if (original.name == "Stand") result[original] = stand;
             }
-            return null;
+            return result;
         }
 
         private void Awake()

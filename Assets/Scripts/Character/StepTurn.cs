@@ -12,7 +12,6 @@ namespace PersonalAI.Character
         private bool releasing;
         private float weight;
         private StrideContact contact;
-        [SerializeField] private float soleOffset = 0.018f;
         private Quaternion heading;
         private Vector3 center;
         private float degreesPerStep;
@@ -119,9 +118,7 @@ namespace PersonalAI.Character
             Quaternion yaw = Quaternion.AngleAxis(angle, Vector3.up);
             var target = center + yaw * offset;
             float ground = contact ? contact.GroundAt(target, center.y) : center.y;
-            float offsetY = contact ? contact.SoleOffset : soleOffset;
-            if (!Legacy) offsetY = Mathf.Max(0f, offsetY - 0.008f);
-            target.y += ground - center.y + (moving ? 0.048f * swing : 0f) - offsetY;
+            target.y += ground - center.y + (moving ? 0.048f * swing : 0f);
             animator.SetIKPositionWeight(foot, weight);
             animator.SetIKRotationWeight(foot, weight);
             animator.SetIKPosition(foot, target);

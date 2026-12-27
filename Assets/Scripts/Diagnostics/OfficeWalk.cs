@@ -165,8 +165,8 @@ namespace PersonalAI.Diagnostics
                 actor.Cancel();
             }
             GUI.enabled = !actor.Active;
-            if (GUILayout.Button("좌 90°", button, GUILayout.Height(30))) actor.TurnInPlace(-90f);
-            if (GUILayout.Button("우 90°", button, GUILayout.Height(30))) actor.TurnInPlace(90f);
+            if (GUILayout.Button("좌 90°", button, GUILayout.Height(30))) actor.Turn(-90f);
+            if (GUILayout.Button("우 90°", button, GUILayout.Height(30))) actor.Turn(90f);
             GUI.enabled = true;
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
@@ -205,7 +205,7 @@ namespace PersonalAI.Diagnostics
             };
             string progress = comparing ? $" · {leg % destinations.Length + 1}/{destinations.Length}" : "";
             GUILayout.Label($"{status}  {actor.Speed:F2} m/s{progress}", label);
-            string corrections = actor.State == MoveState.Turning ? "회전 접지" : actor.Calibrated ? "보행 클립 사본 · 자세" : "원본 · 자세";
+            string corrections = actor.Calibrated ? "보행 클립 사본 · 자세" : "원본 · 자세";
             GUILayout.Label(actor.Active ? corrections : comparisonResult ?? corrections, label);
             GUILayout.EndArea();
             var input = Event.current;

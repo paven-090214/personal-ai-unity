@@ -43,6 +43,32 @@ namespace PersonalAI.Character
             return Clear(position, next);
         }
 
+        // How far a straight move can go before it leaves the walkable area.
+        public static float Reach(Vector3 from, Vector3 direction, float distance)
+        {
+            return NavMesh.Raycast(from, from + direction * distance, out var hit, NavMesh.AllAreas) ? hit.distance : distance;
+        }
+
+        // Length of the remaining route, and the direction in which it leaves.
+        public static bool Measure(Vector3 from, Vector3 target, out float length, out Vector3 direction)
+        {
+            length = 0f;
+            direction = Vector3.zero;
+            var path = new NavMeshPath();
+            if (!NavMesh.SamplePosition(from, out var origin, SampleRadius, NavMesh.AllAreas) ||
+                !NavMesh.SamplePosition(target, out var end, SampleRadius, NavMesh.AllAreas) ||
+                !NavMesh.CalculatePath(origin.position, end.position, NavMesh.AllAreas, path) ||
+                path.status != NavMeshPathStatus.PathComplete) return false;
+            var corners = path.corners;
+            for (int i = 1; i < corners.Length; i++)
+            {
+                length += Vector3.Distance(corners[i - 1], corners[i]);
+                if (direction == Vector3.zero && (Vector3.Distance(from, corners[i]) > 0.3f || i == corners.Length - 1))
+                    direction = Vector3.ProjectOnPlane(corners[i] - from, Vector3.up);
+            }
+            return true;
+        }
+
         public bool Plan(Vector3 start, Vector3 target)
         {
             points.Clear();

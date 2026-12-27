@@ -1,0 +1,14 @@
+{
+    "name": "PersonalAI",
+    "rootNamespace": "PersonalAI",
+    "references": [
+        "VRM10",
+        "UniGLTF",
+        "UniHumanoid",
+        "UniGLTF.Utils",
+        "VrmLib",
+        "SpringBoneJobs",
+        "FastSpringBone10"
+    ],
+    "autoReferenced": true
+}
