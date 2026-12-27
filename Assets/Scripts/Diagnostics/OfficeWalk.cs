@@ -1,4 +1,6 @@
+using PersonalAI.Actions;
 using PersonalAI.Character;
+using PersonalAI.Interactions;
 using PersonalAI.Observation;
 using UnityEngine;
 
@@ -14,7 +16,11 @@ namespace PersonalAI.Diagnostics
         private ObserverCamera observer;
         private Pose origin;
         private bool showPath;
-        private const float PanelHeight = 188f;
+        private float PanelHeight => actions && Seat.All.Count > 0 ? 224f : 188f;
+        // Only in rooms with a registered seat.
+        private ActionExecutor actions;
+        private int requests;
+        private string refusal;
         private int fixedMask;
         private float fixedSize;
         private int view;
@@ -29,6 +35,8 @@ namespace PersonalAI.Diagnostics
         {
             origin = new Pose(actor.Position, actor.transform.rotation);
             observer = viewCamera.GetComponent<ObserverCamera>();
+            actions = actor.GetComponentInParent<ActionExecutor>();
+            if (actions) actions.Completed += result => refusal = result.Reason;
             fixedMask = viewCamera.cullingMask;
             fixedSize = viewCamera.orthographicSize;
             grid = new MotionGrid(actor.Position);
@@ -102,6 +110,46 @@ namespace PersonalAI.Diagnostics
             };
         }
 
+        private void SeatButtons()
+        {
+            GUILayout.BeginHorizontal();
+            string id = "manual-" + requests;
+            GUI.enabled = !actions.Busy;
+            if (actions.Posture == Posture.Sitting)
+            {
+                if (GUILayout.Button("일어나기", button, GUILayout.Height(30))) Asked(actions.Stand(id));
+            }
+            else
+                foreach (var seat in Seat.All)
+                    if (GUILayout.Button(seat.Label + "에 앉기", button, GUILayout.Height(30))) Asked(actions.Sit(id, seat.Id));
+            GUI.enabled = true;
+            GUILayout.EndHorizontal();
+        }
+
+        private void Asked(ActionResult answer)
+        {
+            requests++;
+            refusal = answer.Reason;
+        }
+
+        private string SeatText()
+        {
+            if (!actions) return null;
+            if (refusal != null && !actor.Active)
+                return refusal switch
+                {
+                    "Unreachable" => "앉을 수 없음 · 가는 길이 없음",
+                    "NoRoomAtSeat" => "앉을 수 없음 · 앞에 설 자리가 없음",
+                    "NoRoomToStand" => "일어날 수 없음 · 앞이 막혀 있음",
+                    "SeatTaken" => "앉을 수 없음 · 사용 중",
+                    "UnsuitableSeat" => "앉을 수 없음 · 맞는 동작이 없는 높이",
+                    "Cancelled" or "Replaced" => null,
+                    _ => "실행하지 못함 · " + refusal
+                };
+            if (actions.Posture == Posture.Sitting) return actions.Busy ? "일어나는 중" : "앉아 있음 · 걸으려면 먼저 일어나기";
+            return actions.Busy && !actor.Active ? "앉는 중" : null;
+        }
+
         private void OnGUI()
         {
             if (button == null)
@@ -142,7 +190,8 @@ namespace PersonalAI.Diagnostics
             if (GUILayout.Button("시작 위치", button, GUILayout.Height(28))) actor.ResetPreview(origin);
             GUI.enabled = true;
             GUILayout.EndHorizontal();
-            string status = actor.State switch
+            if (actions && Seat.All.Count > 0) SeatButtons();
+            string status = SeatText() ?? actor.State switch
             {
                 MoveState.Starting => "출발",
                 MoveState.Moving => "이동",
