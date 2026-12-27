@@ -38,6 +38,7 @@ namespace PersonalAI.Actions
         // How far Kei may stand from the place in front of the seat.
         private const float PlaceTolerance = 0.035f;
         private const float HeadingTolerance = 3f;
+        private const float LevelTolerance = 0.05f;
         private readonly HashSet<string> known = new HashSet<string>();
         private OfficeLocomotion walker;
         private SitMotion motion;
@@ -45,10 +46,18 @@ namespace PersonalAI.Actions
         private string actionId, type, targetId;
         private int command;
         private string failure;
+        // Where the seat was when Kei began to sit down.
+        private Pose used;
+        // The action that made Kei sit, and why she cannot stay.
+        private string sitId, lost;
+        // Between the first step back and the end of getting up.
+        private bool sitting;
 
         public event Action<ActionResult> Completed;
+        // Kei had to leave a seat on which an earlier action had left her. Carries that action's ID and the reason.
+        public event Action<ActionResult> Interrupted;
         public Posture Posture { get; private set; }
-        public bool Busy => actionId != null;
+        public bool Busy => actionId != null || lost != null;
         public string CurrentAction => actionId;
         // The seat Kei is on or on her way to.
         public Seat Seat => seat;
@@ -65,7 +74,7 @@ namespace PersonalAI.Actions
         {
             walker.Completed -= Walked;
             // On the way to a seat. Once Kei is sitting down she finishes, and the outcome follows when this is enabled again.
-            if (!Busy || motion.Stage != SitStage.Standing) return;
+            if (!Busy || sitting) return;
             walker.Cancel();
             LeaveSeat();
             End(ActionStatus.Cancelled, "Disabled");
@@ -81,7 +90,9 @@ namespace PersonalAI.Actions
                 else if (walker.Active || !walker.Available) refusal = "Moving";
                 else if (!target) refusal = "UnknownSeat";
                 else if (target.State != SeatState.Available) refusal = "SeatTaken";
-                else if (!motion.Fits(target.Height, Vector3.Distance(target.Approach, target.Place))) refusal = "UnsuitableSeat";
+                else if (!motion || !motion.Ready) refusal = "MotionMissing";
+                else if (!Suits(target)) refusal = "UnsuitableSeat";
+                else if (!target.Clear(transform)) refusal = "SeatBlocked";
             }
             if (refusal != null) return new ActionResult(id, "sit", seatId, ActionStatus.Rejected, refusal, Posture);
             var accepted = Begin(id, "sit", seatId);
@@ -102,18 +113,32 @@ namespace PersonalAI.Actions
         {
             string refusal = Refusal(id);
             if (refusal == null && Posture != Posture.Sitting) refusal = "NotSitting";
-            else if (refusal == null && !motion.RoomToStand) refusal = "NoRoomToStand";
+            else if (refusal == null && !(motion.RoomToStand && seat && seat.Clear(transform))) refusal = "NoRoomToStand";
             if (refusal != null) return new ActionResult(id, "stand", null, ActionStatus.Rejected, refusal, Posture);
             var accepted = Begin(id, "stand", seat ? seat.Id : null);
             motion.StandUp();
             return accepted;
         }
 
+        private bool Suits(Seat target)
+        {
+            return target.Misplaced == null && Mathf.Abs(target.Place.y - transform.position.y) <= LevelTolerance &&
+                motion.Fits(target.Height, Vector3.Distance(target.Approach, target.Place));
+        }
+
+        // Furniture in use has to stay where it is. What happened when it did not.
+        private string Disturbed()
+        {
+            if (!(seat && seat.isActiveAndEnabled)) return "SeatGone";
+            return Vector3.Distance(seat.Place, used.position) > PlaceTolerance ||
+                Quaternion.Angle(seat.transform.rotation, used.rotation) > HeadingTolerance ? "SeatMoved" : null;
+        }
+
         // Only a walk to the seat can be cancelled. Sitting down and getting up take a few seconds and are always finished,
         // because there is no safe pose halfway. Returns whether the action will end as cancelled.
         public bool Cancel()
         {
-            return Busy && motion.Stage == SitStage.Standing && failure == null && walker.Cancel();
+            return Busy && !sitting && failure == null && walker.Cancel();
         }
 
         private string Refusal(string id)
@@ -144,13 +169,14 @@ namespace PersonalAI.Actions
 
         private void LeaveSeat()
         {
+            sitId = null;
             if (seat) seat.Release(this);
             seat = null;
         }
 
         private void Walked(MoveResult result)
         {
-            if (!Busy || motion.Stage != SitStage.Standing || result.CommandId != command) return;
+            if (!Busy || sitting || result.CommandId != command) return;
             string reason = failure;
             // The seat may have moved or gone since the walk began. Compare with where it is now, not with the walk's own goal.
             if (reason == null && !(seat && seat.isActiveAndEnabled)) reason = "SeatGone";
@@ -163,27 +189,77 @@ namespace PersonalAI.Actions
             if (reason == null && result.State != MoveState.Arrived) reason = result.Reason;
             if (reason == null && (Vector3.Distance(Level(result.FinalPosition), Level(seat.Approach)) > PlaceTolerance ||
                 Mathf.Abs(Mathf.DeltaAngle(result.FinalHeading, seat.Heading)) > HeadingTolerance)) reason = "NotAtSeat";
-            if (reason == null && !motion.SitDown(seat.Place, seat.Heading, seat.Height)) reason = "BodyInUse";
-            if (reason == null) return;
+            if (reason == null && !Suits(seat)) reason = "UnsuitableSeat";
+            if (reason == null && !seat.Clear(transform)) reason = "SeatBlocked";
+            if (reason == null && !motion.SitDown(seat.Place, seat.Heading, seat.Height, seat.Space)) reason = motion.Ready ? "BodyInUse" : "MotionMissing";
+            if (reason == null)
+            {
+                used = new Pose(seat.Place, seat.transform.rotation);
+                sitting = true;
+                return;
+            }
             LeaveSeat();
             End(ActionStatus.Failed, reason);
         }
 
         private void Update()
         {
-            if (!Busy) return;
-            if (type == "sit" && motion.Stage == SitStage.Seated)
+            if (!sitting) return;
+            if (motion.Stage == SitStage.Standing) Stood();
+            else if (motion.Stage == SitStage.Seated) Seated();
+            else if (failure != null || lost != null) return;
+            else if (motion.Stage == SitStage.SittingDown)
             {
-                if (seat) seat.Occupy(this);
+                failure = Disturbed();
+                if (failure == null) return;
+                if (motion.RoomToStand) motion.TurnBack();
+                else motion.Recover(failure);
+            }
+            // Something was put where Kei is about to stand. Without a seat to go back to she gets up all the same.
+            else if (motion.Stage == SitStage.StandingUp && Disturbed() == null && !(motion.RoomToStand && seat.Clear(transform)))
+            {
+                failure = "NoRoomToStand";
+                motion.TurnBack();
+            }
+        }
+
+        private void Seated()
+        {
+            string problem = Disturbed();
+            if (type == "sit" && actionId != null && problem == null)
+            {
+                seat.Occupy(this);
                 Posture = Posture.Sitting;
+                sitId = actionId;
                 End(ActionStatus.Succeeded, null);
             }
-            else if (type == "stand" && motion.Stage == SitStage.Standing)
+            // Getting up was not possible, so Kei is back on the seat.
+            else if (type == "stand" && actionId != null && failure != null && problem == null) End(ActionStatus.Failed, failure);
+            else if (problem != null)
             {
-                LeaveSeat();
-                Posture = Posture.Standing;
-                End(ActionStatus.Succeeded, null);
+                if (actionId != null) failure = problem;
+                else lost = problem;
+                if (motion.RoomToStand) motion.StandUp();
+                else motion.Recover(problem);
             }
+        }
+
+        // Every way of sitting and getting up ends here, also when the motion was given up.
+        private void Stood()
+        {
+            string reason = failure ?? motion.Failure;
+            string from = sitId;
+            sitting = false;
+            LeaveSeat();
+            Posture = Posture.Standing;
+            if (actionId != null)
+            {
+                End(type == "stand" && reason == null ? ActionStatus.Succeeded : ActionStatus.Failed, reason);
+                return;
+            }
+            var result = new ActionResult(from, "sit", targetId, ActionStatus.Failed, lost ?? reason, Posture);
+            lost = null;
+            Interrupted?.Invoke(result);
         }
 
         private static Vector3 Level(Vector3 position) => new Vector3(position.x, 0f, position.z);

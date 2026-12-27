@@ -24,6 +24,14 @@ namespace PersonalAI.Character
                 Vector3.ProjectOnPlane(hit.position - place, Vector3.up).magnitude < 0.02f;
         }
 
+        // The nearest place where Kei can stand.
+        public static bool Nearest(Vector3 place, out Vector3 found)
+        {
+            bool any = NavMesh.SamplePosition(place, out var hit, 3f, NavMesh.AllAreas);
+            found = hit.position;
+            return any;
+        }
+
         public static Vector3 SteerFromEdge(Vector3 position, Vector3 heading, Vector3 forward, float maxDegrees)
         {
             if (Clear(position, position + heading * 0.18f) ||

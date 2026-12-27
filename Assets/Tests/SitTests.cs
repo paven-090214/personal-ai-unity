@@ -42,7 +42,7 @@ namespace PersonalAI.Tests
             seat = AddSeat("sofa", sofa.transform, 0.32f);
         }
 
-        private Seat AddSeat(string id, Transform parent, float height)
+        private Seat AddSeat(string id, Transform parent, float height, float aside = 0f)
         {
             var place = new GameObject("Seat " + id);
             place.SetActive(false);
@@ -51,7 +51,7 @@ namespace PersonalAI.Tests
             place.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
             var approach = new GameObject("Approach").transform;
             approach.SetParent(place.transform, false);
-            approach.localPosition = new Vector3(0f, 0f, 0.75f);
+            approach.localPosition = new Vector3(aside, 0f, 0.75f);
             var added = place.AddComponent<Seat>();
             var fields = new SerializedObject(added);
             fields.FindProperty("id").stringValue = id;
@@ -291,14 +291,172 @@ namespace PersonalAI.Tests
             yield return Done();
             Assert.AreEqual("NoRoomAtSeat", outcomes[0].Reason);
             Assert.Less(Off(walker.Position, start), 0.1f);
-            // Covering it entirely leaves no way at all.
-            block.transform.position = seat.Approach + Vector3.up * 0.5f;
+            // Kei is walled off and cannot get there at all.
+            block.size = new Vector3(10f, 1f, 0.3f);
+            block.transform.position = new Vector3(0f, 0.5f, -1f);
             surface.Rebuild();
             executor.Sit("b", "sofa");
             yield return Done();
             Assert.AreEqual("Unreachable", outcomes[1].Reason);
             Assert.AreEqual(2, outcomes.Count);
             Assert.AreEqual(SeatState.Available, seat.State);
+            // Something small on the way back to the seat, where nobody would walk anyway.
+            block.transform.position = Vector3.right * 20f;
+            surface.Rebuild();
+            Box("Bag", seat.Place + new Vector3(0f, 0.5f, -0.35f), Vector3.one * 0.1f);
+            Refused(executor.Sit("c", "sofa"), "SeatBlocked");
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator GetsUpAgainWhenTheSofaChangesWhileSittingDown()
+        {
+            yield return null;
+            foreach (bool gone in new[] { false, true })
+            {
+                executor.Sit("a" + gone, "sofa");
+                yield return Until(SitStage.SittingDown);
+                yield return Wait(1.2f);
+                var stood = seat.Approach;
+                if (gone) Object.Destroy(sofa.gameObject);
+                else sofa.transform.position += Vector3.right * 0.1f;
+                yield return Done();
+                var last = outcomes[outcomes.Count - 1];
+                Assert.AreEqual(ActionStatus.Failed, last.Status);
+                Assert.AreEqual(gone ? "SeatGone" : "SeatMoved", last.Reason);
+                Assert.AreEqual(Posture.Standing, executor.Posture);
+                Assert.AreEqual(SitStage.Standing, walker.GetComponent<SitMotion>().Stage);
+                Assert.Less(Off(walker.Position, stood), 0.035f);
+                if (!gone) Assert.AreEqual(SeatState.Available, seat.State);
+            }
+            Assert.AreEqual(2, outcomes.Count);
+            Assert.IsTrue(walker.MoveTo(Vector3.zero));
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator LeavesASeatThatMovesAway()
+        {
+            yield return null;
+            var interrupted = new List<ActionResult>();
+            executor.Interrupted += interrupted.Add;
+            yield return SitDown("a");
+            sofa.transform.position += Vector3.right * 0.1f;
+            yield return null;
+            Refused(executor.Stand("b"), "Busy");
+            yield return Done();
+            Assert.AreEqual(1, interrupted.Count);
+            Assert.AreEqual("a", interrupted[0].ActionId);
+            Assert.AreEqual(ActionStatus.Failed, interrupted[0].Status);
+            Assert.AreEqual("SeatMoved", interrupted[0].Reason);
+            Assert.AreEqual(Posture.Standing, interrupted[0].Posture);
+            Assert.AreEqual(SeatState.Available, seat.State);
+            // The earlier success is not reported again.
+            Assert.AreEqual(1, outcomes.Count);
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator SitsBackWhenTheWayUpIsBlocked()
+        {
+            yield return null;
+            yield return SitDown();
+            executor.Stand("a");
+            yield return Wait(0.5f);
+            block.transform.position = seat.Approach + Vector3.up * 0.5f;
+            surface.Rebuild();
+            yield return Done();
+            Assert.AreEqual(ActionStatus.Failed, outcomes[1].Status);
+            Assert.AreEqual("NoRoomToStand", outcomes[1].Reason);
+            Assert.AreEqual(Posture.Sitting, outcomes[1].Posture);
+            Assert.AreEqual(SeatState.Occupied, seat.State);
+            Assert.Less(Off(walker.Position, seat.Place), 0.001f);
+            block.transform.position += Vector3.right * 20f;
+            surface.Rebuild();
+            // A thing that is not registered as furniture is noticed as well.
+            executor.Stand("b");
+            yield return Wait(0.5f);
+            block.transform.position = seat.Approach + Vector3.up * 0.5f;
+            yield return Done();
+            Assert.AreEqual("NoRoomToStand", outcomes[2].Reason);
+            Assert.AreEqual(Posture.Sitting, outcomes[2].Posture);
+            block.transform.position += Vector3.right * 20f;
+            executor.Stand("c");
+            yield return Done();
+            Assert.AreEqual(ActionStatus.Succeeded, outcomes[3].Status);
+        }
+
+        [UnityTest, Timeout(60000)]
+        public IEnumerator AStuckMotionEndsStanding()
+        {
+            yield return null;
+            var animator = walker.GetComponent<Animator>();
+            foreach (string kind in new[] { "sit", "stand" })
+            {
+                if (kind == "stand") yield return SitDown("before");
+                if (kind == "sit") executor.Sit(kind, "sofa");
+                else executor.Stand(kind);
+                yield return Until(kind == "sit" ? SitStage.SittingDown : SitStage.StandingUp);
+                yield return Wait(1f);
+                float end = Time.time + 10f;
+                while (executor.Busy && Time.time < end)
+                {
+                    animator.speed = 0f;
+                    yield return null;
+                }
+                animator.speed = 1f;
+                var last = outcomes[outcomes.Count - 1];
+                Assert.AreEqual(kind, last.ActionId);
+                Assert.AreEqual(ActionStatus.Failed, last.Status);
+                Assert.AreEqual("MotionTimeout", last.Reason);
+                Assert.AreEqual(Posture.Standing, executor.Posture);
+                Assert.AreEqual(SeatState.Available, seat.State);
+                Assert.Less(Off(walker.Position, seat.Approach), 0.035f);
+                yield return Wait(1f);
+            }
+            // Nothing is left behind.
+            yield return SitDown("again");
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator SwitchingTheMotionOffEndsTheAction()
+        {
+            yield return null;
+            var motion = walker.GetComponent<SitMotion>();
+            executor.Sit("a", "sofa");
+            yield return Until(SitStage.SittingDown);
+            yield return Wait(1f);
+            motion.enabled = false;
+            yield return Done();
+            Assert.AreEqual("Disabled", outcomes[0].Reason);
+            Assert.AreEqual(SeatState.Available, seat.State);
+            Assert.IsTrue(walker.Available);
+            Refused(executor.Sit("b", "sofa"), "MotionMissing");
+            motion.enabled = true;
+            yield return SitDown("c");
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator RefusesWithoutTheMotions()
+        {
+            yield return null;
+            // Walking only, without a way to sit or to get up.
+            walker.GetComponent<Animator>().runtimeAnimatorController = Controller();
+            Refused(executor.Sit("a", "sofa"), "MotionMissing");
+            Assert.AreEqual(SeatState.Available, seat.State);
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator WrongSeatsAreNotRegistered()
+        {
+            yield return null;
+            int before = Seat.All.Count;
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("already has the ID sofa"));
+            AddSeat("sofa", sofa.transform, 0.32f);
+            Assert.AreSame(seat, Seat.Find("sofa"));
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("has no ID"));
+            AddSeat("", sofa.transform, 0.32f);
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("not straight in front"));
+            AddSeat("aside", sofa.transform, 0.32f, 0.3f);
+            Assert.AreEqual(before, Seat.All.Count);
+            Refused(executor.Sit("a", "aside"), "UnknownSeat");
         }
 
         [UnityTest, Timeout(30000)]

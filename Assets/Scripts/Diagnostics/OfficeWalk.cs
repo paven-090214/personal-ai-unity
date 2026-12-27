@@ -36,7 +36,11 @@ namespace PersonalAI.Diagnostics
             origin = new Pose(actor.Position, actor.transform.rotation);
             observer = viewCamera.GetComponent<ObserverCamera>();
             actions = actor.GetComponentInParent<ActionExecutor>();
-            if (actions) actions.Completed += result => refusal = result.Reason;
+            if (actions)
+            {
+                actions.Completed += result => refusal = result.Reason;
+                actions.Interrupted += result => refusal = result.Reason;
+            }
             fixedMask = viewCamera.cullingMask;
             fixedSize = viewCamera.orthographicSize;
             grid = new MotionGrid(actor.Position);
@@ -142,6 +146,11 @@ namespace PersonalAI.Diagnostics
                     "NoRoomAtSeat" => "앉을 수 없음 · 앞에 설 자리가 없음",
                     "NoRoomToStand" => "일어날 수 없음 · 앞이 막혀 있음",
                     "SeatTaken" => "앉을 수 없음 · 사용 중",
+                    "SeatBlocked" => "앉을 수 없음 · 자리 앞이 막혀 있음",
+                    "SeatMoved" => "그만둠 · 가구가 움직임",
+                    "SeatGone" => "그만둠 · 가구가 없어짐",
+                    "MotionMissing" => "실행하지 못함 · 앉는 동작이 없음",
+                    "MotionTimeout" => "그만둠 · 동작이 끝나지 않음",
                     "UnsuitableSeat" => "앉을 수 없음 · 맞는 동작이 없는 높이",
                     "Cancelled" or "Replaced" => null,
                     _ => "실행하지 못함 · " + refusal
