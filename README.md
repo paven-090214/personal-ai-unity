@@ -77,7 +77,7 @@ AI-Unity/
 
 공개 저장소에는 코드, 프로젝트 설정, 기본 씬과 문서를 보관한다. 구매 ZIP, 모델, `Assets/Private/`, `Private/`, `docs/view/`는 Git에서 제외한다. `Assets/Animations/`에는 FBX 클립과 해당 클립을 참조하는 컨트롤러를 함께 로컬에 보관한다.
 
-Git에서 관리하는 `Assets/Scenes/Office.unity`는 구매 에셋 없이 열리는 기본 씬이다. 케이와 사무실을 함께 확인하려면 로컬의 `Assets/Private/Scenes/Office.unity`를 연다. 기본 씬은 이미 추적 중이므로 구매 모델 참조가 추가된 편집본은 커밋에서 제외해야 한다.
+Git에서 관리하는 `Assets/Scenes/Office.unity`는 구매 에셋 없이 열리는 기본 씬이다. 케이와 사무실을 함께 확인하려면 로컬의 `Assets/Private/Scenes/OfficeWalk.unity`를 연다. 기본 씬은 이미 추적 중이므로 구매 모델 참조가 추가된 편집본은 커밋에서 제외해야 한다.
 
 ## 개발 문서
 
@@ -114,8 +114,7 @@ Git에서 관리하는 `Assets/Scenes/Office.unity`는 구매 에셋 없이 열�
 - 사무실 이동의 턴 영상은 `Private/OfficeTurn.mp4`에 있다.
 - 구매 에셋 없이 이동 코드를 시험하려면 Unity에서 Window → General → Test Runner → PlayMode → Run All을 누른다.
 - 동작은 [ACCAD / The Ohio State University의 Open Motion Project](https://accad.osu.edu/research/motion-lab/mocap-system-and-data) Female 1 자료를 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)에 따라 발췌하고 케이에 맞게 변환했다. 변환 내역은 로컬 `Assets/Animations/ACCAD/NOTICE.txt`에 있다.
-- `Assets/Private/Scenes/Office.unity`에서는 방향키나 WASD로 케이를 직접 움직인다. 이 씬만 예전 걸음을 사용한다.
-- 예전 비교 씬 5개와 사용하지 않는 클립은 로컬 `Private/Unused_2026-12-27/`에 보관한다.
+- 예전 비교 씬 5개, 방향키로 움직이던 Office 씬과 사용하지 않는 클립은 로컬 `Private/Unused_2026-12-27/`에 보관한다.
 - 2단계 진행 중. 사무실 검증 씬에서 경로 탐색, 곡선 보행과 목적지 변경을 시험한다. 머리카락과 의상 개선은 병행한다.
 - Unity 6000.1.4f1에서 패키지 설치, 컴파일, Office 씬 Play 및 재열기를 검증했다.
-- 비공개 씬에 Fixed 카메라와 Humanoid Idle/Walking을 적용했다. 검증용 프로젝트에서 실제 Play 전환과 이동을 확인했다. [검증 결과](docs/done.md)와 [남은 작업](docs/todo.md)을 참고한다.
+- [검증 결과](docs/done.md)와 [남은 작업](docs/todo.md)을 참고한다.

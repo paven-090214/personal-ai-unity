@@ -75,7 +75,6 @@ namespace PersonalAI.Character
         private void Awake()
         {
             motor = GetComponentInParent<CharacterMotor>();
-            motor.Bind(this);
             animator = GetComponent<Animator>();
             turn = GetComponent<StepTurn>();
             walkTurn = gameObject.AddComponent<WalkTurn>();

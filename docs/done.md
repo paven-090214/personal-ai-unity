@@ -298,13 +298,14 @@
 - 위 기능에만 쓰이던 `GaitComparison`, `GaitPose`, `FixedWalkDemo`, `FootContactPreview`, `StrideContact`를 삭제했다. 코드는 780e45d에서 볼 수 있다.
 - 실행할 때 클립을 교체하는 대신 `Stride` 컨트롤러가 `KeiCasual`과 `KeiStand`를 직접 참조하게 했다.
 - 비교 씬 5개(FixedWalkDemo, GaitComparison, MotionLab, MotionReview, StrideReview)와 사용하지 않는 클립·컨트롤러 13개는 삭제하지 않고 `Private/Unused_2026-12-27/`로 옮겼다. 수정 전의 KeiWalk, OfficeWalk, Stride 컨트롤러도 이 폴더의 `replaced/`에 있다.
-- 방향키로 움직이는 비공개 `Office` 씬과 이 씬이 쓰는 예전 걸음은 남겼다.
+- 이어서 방향키로 움직이던 비공개 `Office` 씬과 이 씬만 쓰던 예전 걸음 클립 3개, Locomotion 컨트롤러를 같은 보관 폴더로 옮겼다. `ManualMovement`와 `LocomotionAnimation`은 삭제했고 `CharacterMotor`에는 위치와 방향 적용만 남겼다.
 
 ### 검증 결과
 
 - 원본 프로젝트를 배치 모드 60fps로 실행했다. 사무실 19개 조건 9,443프레임과 턴 9개 조건 4,245프레임의 위치·속도·자세 측정값이 정리 전 검증 사본의 기록과 같았다. 컴파일 오류와 예외는 없었다.
 - 이동 시험 6개가 원본과 검증 사본에서 모두 통과했다.
 - 검증 사본의 실제 Game 뷰에서 대기, 걷기 세 종류, 턴과 카메라 시점을 확인했다. 세 씬 모두 누락된 스크립트가 없었다.
+- `Office` 씬을 옮긴 뒤 원본에서 같은 시험을 반복했고 측정값은 그대로였다. 원본의 Game 뷰에서 `KeiWalk`의 메뉴 동작을 확인했고 이동 시험 6개도 통과했다.
 - 원본 실행 중 Unity가 자동으로 바꾼 `ProjectSettings.asset`과 시험용 스크립트는 되돌렸다.
 
 ### 남은 문제
