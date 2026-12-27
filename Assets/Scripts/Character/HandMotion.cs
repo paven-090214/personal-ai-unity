@@ -14,9 +14,11 @@ namespace PersonalAI.Character
     public sealed class HandMotion : MonoBehaviour
     {
         // Seconds. A longer way takes longer.
-        private const float ShortReach = 0.7f, ReachPerMetre = 0.6f, LongestReach = 1.15f, GraspTime = 0.16f, ReleaseTime = 0.22f, ReturnTime = 1.1f;
-        // The fingers begin to close after this share of the way out.
-        private const float ClosingFrom = 0.72f;
+        private const float ShortReach = 0.7f, ReachPerMetre = 0.6f, LongestReach = 1.15f, ShortReturn = 1.1f;
+        // A thing in the hand that has to be turned on the way takes this much longer for every quarter turn.
+        private const float TurnTime = 0.45f;
+        // After this share of the way out the hand no longer turns back, unless something is wrong.
+        private const float DecidedAfter = 0.72f;
         // The body is free again after this share of the way back. The arm finishes while Kei already does something else.
         private const float FreeAfter = 0.72f;
         // While Kei still takes her last step, the hand does not get further than this.
@@ -29,10 +31,20 @@ namespace PersonalAI.Character
         private const float MendTime = 0.35f;
         // Between carrying and holding it on the lap.
         private const float LapTime = 1f;
+        // While Kei gets up, things leave the lap when the thighs slope this much (as the sine), and pass in front of the legs.
+        private const float SlopingThigh = 0.45f, AroundLegs = 0.14f;
         // From hip to knee.
         private const float LapPlace = 0.6f;
         // The hand keeps this much of its swing while something hangs from it, and while it carries something level.
-        private const float Swing = 0.4f, LevelSwing = 0.12f;
+        private const float Swing = 0.6f, LevelSwing = 0.12f;
+        // What hangs from it turns along with this share of the swing of the arm.
+        private const float Dangling = 0.55f;
+        // The elbow takes up this share of the up and down of the steps, but no more than so many metres, so that a cup stays calm.
+        // How quickly that follows when the shoulder stays higher or lower, per second.
+        private const float Calm = 0.6f, LargestCalm = 0.025f, CalmChange = 2.5f;
+        // Something level stays this much higher than the place where it stood or will stand, until Kei is this far from it, and how
+        // fast it then comes down to where she carries it.
+        private const float BesidePlace = 0.5f, AwayFromPlace = 0.85f, RaiseChange = 0.3f;
         // The arm that has nothing to do hangs down while the body leans.
         private const float Hanging = 0.75f;
         // Half the thickness of a thigh, over which things are held on the lap.
@@ -63,10 +75,16 @@ namespace PersonalAI.Character
         // The hand in the last picture and where the way back began, seen from the body, and by how much it is off its line.
         private Hold shown, from;
         private Pose off, home;
-        private float elapsed, flow, reachTime, leant, lap, closing, slope, help, share, mending;
+        // Where the thing is going to stand next.
+        private Pose next;
+        // How far what is carried gives way to other things, and how fast that changes, in metres per second.
+        private Vector3 aside;
+        private const float AsideChange = 0.5f;
+        private float elapsed, flow, reachTime, returnTime = ShortReturn, leant, lap, closing, slope, help, share, mending, raised, steady;
         // How far the fingers are the hand's own and hold the thing as it is carried, now and when the last movement began.
         private float curled, carried, slopeFrom, curledFrom, carriedFrom;
-        private bool released, mend;
+        // It has let go of the thing, which stands where the hand comes from.
+        private bool released, let, mend;
         private Grabbable item;
 
         public HandStage Stage { get; private set; }
@@ -74,14 +92,14 @@ namespace PersonalAI.Character
         public Grabbable Held => (Stage == HandStage.Holding || Stage == HandStage.Lifting || Stage == HandStage.Lowering || Stage == HandStage.Grasping ||
             Stage == HandStage.Releasing || Stage == HandStage.Withdrawing && !released) && item && item.State == GrabState.Held ? item : null;
         // What the eyes should follow meanwhile.
-        public SceneObject Focus => Stage == HandStage.Reaching || Stage == HandStage.Grasping || Stage == HandStage.Lifting && elapsed < ReturnTime * 0.4f ? item :
+        public SceneObject Focus => Stage == HandStage.Reaching || Stage == HandStage.Grasping || Stage == HandStage.Lifting && elapsed < returnTime * 0.4f ? item :
             Stage == HandStage.Lowering || Stage == HandStage.Releasing ? goal : null;
         // Where the foot of the thing is going to stand, or stood.
         public Pose Target => plan.Foot;
         // From the first movement of the hand until the body is free.
         public bool Moving { get; private set; }
         // Neither moving nor still on the way back.
-        public bool Idle => !Moving && (Stage == HandStage.Free || Stage == HandStage.Holding && elapsed >= ReturnTime);
+        public bool Idle => !Moving && (Stage == HandStage.Free || Stage == HandStage.Holding && elapsed >= returnTime);
         public bool Ready => isActiveAndEnabled && planner != null && lean.Ready;
         // Why the last movement did not do what it should, or null.
         public string Failure { get; private set; }
@@ -127,20 +145,28 @@ namespace PersonalAI.Character
             flat = plan.Flat;
             if (grip.helper) helping = item.Foot.See(new Pose(grip.helper.position, grip.helper.rotation));
             home = plan.Foot;
+            arm.Fingers.Forget();
+            other.Fingers.Forget();
             Fit();
+            arm.Fingers.Fit(item, grip, Foot(ReachPath.CarriedSlope(grip.kind)));
             // Both hands are fitted to the same thing.
             if (grip.helper)
             {
-                other.Fit(item, Inverse(helping), true);
-                other.Fit(item, Inverse(helping), false);
+                other.Fingers.Fit(item, default, Inverse(helping), new[] { Inverse(helping) }, new[] { Inverse(helping) });
+                other.Fingers.Fit(item, default, Inverse(helping));
             }
             if (posture) posture.Active &= ~PostureParts.Hands;
-            closing = help = lap = share = curled = carried = 0f;
+            closing = help = lap = share = curled = carried = raised = 0f;
+            aside = Vector3.zero;
+            next = plan.Foot;
             slope = plan.Slope;
-            released = false;
+            released = let = false;
             Set(HandStage.Reaching);
             return true;
         }
+
+        // Kei sets off to put it down there.
+        public void Head(ReachPlan found) => next = found.Foot;
 
         public bool Place(RestPlace place, ReachPlan found)
         {
@@ -168,7 +194,11 @@ namespace PersonalAI.Character
             plan = found;
             lean.Goal = plan.Bend;
             if (same) return null;
-            if (Stage == HandStage.Reaching) flat = plan.Flat;
+            if (Stage == HandStage.Reaching && flat != plan.Flat)
+            {
+                flat = plan.Flat;
+                arm.Fingers.Fit(item, grip, Foot(ReachPath.CarriedSlope(grip.kind)));
+            }
             Fit();
             mend = true;
             return null;
@@ -177,34 +207,48 @@ namespace PersonalAI.Character
         private void Use(ReachPlan found)
         {
             plan = found;
+            next = plan.Foot;
             lean.Goal = plan.Bend;
             Missed = 0f;
             Failure = null;
             Moving = true;
             flow = motor.Held ? 1f : 0f;
             var start = (plan.Left ? left : right).Palm.position;
-            reachTime = Mathf.Min(LongestReach, ShortReach + ReachPerMetre * Vector3.Distance(start, plan.Palm.position));
+            reachTime = Mathf.Min(LongestReach, ShortReach + ReachPerMetre * Vector3.Distance(start, (Stage == HandStage.Free ? plan.First : plan.Palm).position));
+            if (Stage != HandStage.Free) reachTime += Turning();
         }
 
         private void Fit()
         {
-            arm.Fit(item, Foot(plan.Slope), true);
-            arm.Fit(item, Foot(0f), false);
+            // The thing as the hand sees it while it comes in.
+            Pose[] way = new Pose[6], ground = new Pose[6];
+            for (int i = 0; i < way.Length; i++)
+            {
+                var palm = ReachPath.Grasp(item, grip, plan.Foot, flat, plan.Slope, i / (way.Length - 1f), out var lying);
+                way[i] = palm.See(lying);
+                ground[i] = palm.See(plan.Foot);
+            }
+            arm.Fingers.Fit(item, grip, Foot(plan.Slope), way, ground);
         }
 
         // Gives up before the thing is taken or put down. Once the fingers begin to close or open they finish, unless something is
         // wrong with the thing or its place.
         public bool Withdraw(bool wrong = false)
         {
-            if (Stage != HandStage.Reaching && Stage != HandStage.Lowering || !wrong && elapsed >= reachTime * ClosingFrom) return false;
+            if (Stage != HandStage.Reaching && Stage != HandStage.Lowering || !wrong && elapsed >= reachTime * DecidedAfter) return false;
             released = Stage == HandStage.Reaching;
             if (released && item) item.Release(this);
             Leave();
             return true;
         }
 
+        // How much longer it takes because the thing has to be turned between its place and the way it is carried.
+        private float Turning() => TurnTime * Quaternion.Angle(Carry(new Hold { palm = new Pose(arm.Upper.position, body.rotation) }).palm.rotation, plan.Palm.rotation) / 90f;
+
         private void Set(HandStage stage)
         {
+            if (stage == HandStage.Lifting) returnTime = ShortReturn + Turning();
+            else if (stage == HandStage.Withdrawing) returnTime = ShortReturn;
             Stage = stage;
             elapsed = 0f;
             from = shown;
@@ -227,6 +271,20 @@ namespace PersonalAI.Character
             return t * t * t * (t * (6f * t - 15f) + 10f);
         }
 
+        // The same from one movement into the next: it begins and ends with these speeds, as multiples of the mean speed.
+        private static float Ease(float time, float begin, float end)
+        {
+            float t = Mathf.Clamp01(time), cube = t * t * t;
+            return Ease(t) + begin * (t + cube * (-6f + t * (8f - 3f * t))) + end * cube * (-4f + t * (7f - 3f * t));
+        }
+
+        // The hand arrives and leaves at the speed with which it slides into place.
+        private float Sliding(float time)
+        {
+            float speed = grip.slide * ReachPath.Entering(grip.kind) / ReachPath.GraspTime(grip.kind);
+            return Mathf.Min(1.5f, speed * time / (3f * ReachPath.Side(grip.kind, plan.First).magnitude));
+        }
+
         private static Hold Mix(Hold a, Hold b, float t)
         {
             return new Hold
@@ -242,7 +300,7 @@ namespace PersonalAI.Character
         {
             var hand = Mix(near, far, outward);
             hand.palm = full ? ReachPath.Over(near.palm, far.palm, outward, item.Carry == CarryStyle.Hanging ? item.Hang(flat) : 0f) :
-                ReachPath.To(near.palm, far.palm, outward);
+                ReachPath.To(near.palm, far.palm, outward, grip.kind);
             return hand;
         }
 
@@ -267,21 +325,11 @@ namespace PersonalAI.Character
             return hand;
         }
 
-        // The near edge is raised by this angle, about the far edge.
-        private Pose Tilted(Pose foot, float degrees)
-        {
-            if (degrees == 0f) return foot;
-            var ahead = Vector3.ProjectOnPlane(foot.In(flat).rotation * Vector3.forward, Vector3.up).normalized;
-            var edge = foot.position + ahead * item.Extent(Quaternion.Inverse(foot.rotation) * ahead);
-            var turn = Quaternion.AngleAxis(degrees, Vector3.Cross(Vector3.up, ahead));
-            return new Pose(edge + turn * (foot.position - edge), turn * foot.rotation);
-        }
-
-        // The foot of the item seen from the palm, and the palm for a foot. The hand slopes to take something and lies flat on it
-        // while it carries it.
-        private Pose Foot(float sloping) => Inverse(ReachPlanner.Sloped(flat, sloping));
-        private Pose PalmOn(Pose foot) => foot.In(ReachPlanner.Sloped(flat, slope));
+        // The foot of the item seen from the palm. The hand slopes to take something, and less while it carries it.
+        private Pose Foot(float sloping) => Inverse(ReachPath.Sloped(flat, sloping, grip.kind));
         private static Pose Inverse(Pose pose) => pose.See(Pose.identity);
+        // The palm as it carries the thing, for one that would lie along it without a slope.
+        private Pose Loaded(Pose palm) => palm.In(Inverse(flat)).In(ReachPath.Sloped(flat, ReachPath.CarriedSlope(grip.kind), grip.kind));
 
         // Upright things stay upright in front of the body and hanging ones hang beside the leg. On the lap an upright one
         // stands on one thigh, and another lies across both.
@@ -294,21 +342,38 @@ namespace PersonalAI.Character
             if (hanging)
             {
                 float swing = Vector3.Dot(clip.palm.position - shoulder, body.forward) * Swing;
-                var place = shoulder + turn * new Vector3(arm.Side * 0.1f, -arm.Length * 1.05f, swing);
+                float angle = Mathf.Atan2(swing, arm.Length);
+                var place = shoulder + turn * new Vector3(arm.Side * 0.1f, -arm.Length * 1.05f * Mathf.Cos(angle), swing);
                 carried = new Hold
                 {
-                    palm = new Pose(place, turn * ReachPath.Down(arm.Side)),
+                    palm = Loaded(new Pose(place, turn * Quaternion.Euler(-angle * Mathf.Rad2Deg * Dangling, 0f, 0f) * ReachPath.Down(arm.Side))),
                     pole = new Vector3(arm.Side * 0.3f, 0f, -1f).normalized,
                     own = 1f
                 };
             }
             else
             {
-                float swing = Vector3.Dot(clip.palm.position - shoulder, body.forward) * LevelSwing;
-                carried = Level(shoulder + turn * new Vector3(arm.Side * -0.01f, -arm.Length * 0.52f, arm.Length * 0.6f + swing), -20f);
+                float swing = Vector3.Dot(clip.palm.position - shoulder, body.forward) * LevelSwing, high = shoulder.y - body.position.y;
+                steady = Mathf.Clamp(Mathf.Lerp(steady, high, CalmChange * Time.deltaTime), high - LargestCalm, high + LargestCalm);
+                shoulder.y += (steady - high) * Calm;
+                carried = Level(shoulder + turn * (ReachPath.Upright(arm.Side, arm.Length) + Vector3.forward * swing), ReachPath.UprightTurn);
+                float height = carried.palm.In(Foot(ReachPath.CarriedSlope(grip.kind))).position.y;
+                raised = Mathf.MoveTowards(raised, Mathf.Max(Above(plan.Foot.position, height), Above(next.position, height)), RaiseChange * Time.deltaTime);
+                carried.palm.position += Vector3.up * raised;
             }
             if (lap <= 0f) return carried;
-            return Mix(carried, Seated(hanging), Ease(lap));
+            float there = Ease(lap);
+            var mixed = Mix(carried, Seated(hanging), there);
+            if (sitting && sitting.Stage != SitStage.SittingDown && sitting.Stage != SitStage.Seated)
+                mixed.palm.position += body.rotation * new Vector3(arm.Side * 0.4f, 0f, 1f) * (AroundLegs * 4f * there * (1f - there));
+            return mixed;
+        }
+
+        // How much higher something at this height has to be while Kei is beside that place.
+        private float Above(Vector3 place, float height)
+        {
+            float far = Vector3.ProjectOnPlane(place - body.position, Vector3.up).magnitude;
+            return Mathf.Max(0f, place.y + ReachPath.OverPlace - height) * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(BesidePlace, AwayFromPlace, far)));
         }
 
         private Hold Seated(bool across)
@@ -322,23 +387,21 @@ namespace PersonalAI.Character
             var along = (knee - hip).normalized;
             var up = Vector3.Cross(along, body.right).normalized;
             var place = Vector3.Lerp(hip, knee, LapPlace) + up * thigh;
-            var seated = Level(place, 0f);
+            // Held by its edge, it lies there with the hand at its side.
+            var seated = Level(place, across && grip.kind == GripKind.Edge ? -90f : 0f);
             if (across) seated.palm.rotation = Quaternion.FromToRotation(Vector3.up, up) * seated.palm.rotation;
             // Something level touches a sloping leg with its far edge.
             else place += Vector3.up * (item.Extent(Vector3.forward) * Mathf.Max(0f, along.y) / Mathf.Max(0.3f, up.y));
-            seated.palm.position += place - seated.palm.In(Foot(0f)).position;
+            seated.palm.position += place - seated.palm.In(Foot(ReachPath.CarriedSlope(grip.kind))).position;
             return seated;
         }
 
         // The palm there, with the thing upright and the fingers pointing ahead, turned inwards by an angle.
         private Hold Level(Vector3 place, float outwards)
         {
-            var palm = flat.rotation;
-            var ahead = palm * Vector3.forward;
-            float yaw = Mathf.Atan2(ahead.x, ahead.z) * Mathf.Rad2Deg;
             return new Hold
             {
-                palm = new Pose(place, body.rotation * Quaternion.Euler(0f, arm.Side * outwards - yaw, 0f) * palm),
+                palm = Loaded(new Pose(place, body.rotation * ReachPath.Ahead(flat.rotation, arm.Side * outwards))),
                 pole = new Vector3(arm.Side * 0.35f, -1f, -0.35f).normalized,
                 own = 1f
             };
@@ -346,8 +409,8 @@ namespace PersonalAI.Character
 
         private void Update()
         {
-            left.Restore();
-            right.Restore();
+            left.Fingers?.Restore();
+            right.Fingers?.Restore();
             if (Stage == HandStage.Free) return;
             // BodyLean bends the body before the hands are placed, so it has to know this frame's share by then.
             bool out1 = Stage == HandStage.Reaching || Stage == HandStage.Lowering;
@@ -357,7 +420,7 @@ namespace PersonalAI.Character
             flow = out1 ? Mathf.MoveTowards(flow, pace, Time.deltaTime / PaceTime) : 1f;
             elapsed += Time.deltaTime * flow;
             lean.Share = out1 ? Ease(elapsed / reachTime) : Stage == HandStage.Grasping || Stage == HandStage.Releasing ? 1f :
-                leant * (1f - Ease(elapsed / (ReturnTime * 0.9f)));
+                leant * (1f - Ease(elapsed / (returnTime * 0.9f)));
         }
 
         private void LateUpdate()
@@ -365,10 +428,11 @@ namespace PersonalAI.Character
             if (Stage == HandStage.Free || Time.deltaTime <= 0f) return;
             if (!released && Stage != HandStage.Reaching && !(item && item.isActiveAndEnabled)) Lose();
             var clip = Clip();
-            bool seated = sitting && sitting.Stage != SitStage.Standing;
+            bool seated = sitting && (sitting.Stage == SitStage.SittingDown || sitting.Stage == SitStage.Seated ||
+                sitting.Stage == SitStage.StandingUp && (legs[0].position - legs[1].position).normalized.y < SlopingThigh);
             lap = Mathf.MoveTowards(lap, seated ? 1f : 0f, Time.deltaTime / LapTime);
-            float outward = Ease(elapsed / reachTime), returned = Ease(elapsed / ReturnTime);
-            // The item follows the hand, except while it touches what it lies on. Then the hand follows the item.
+            float outward = Ease(elapsed / reachTime), returned = Ease(elapsed / returnTime);
+            // The item follows the hand, except while it touches what it lies on. Then the hand moves along the item.
             Pose? lying = null;
             Hold hand;
             float helper = 1f;
@@ -377,30 +441,33 @@ namespace PersonalAI.Character
             switch (Stage)
             {
                 case HandStage.Reaching:
-                    hand = Pass(clip, Stretched(plan.Palm), outward, false);
+                    hand = Pass(clip, Stretched(plan.First), Ease(elapsed / reachTime, 0f, Sliding(reachTime)), false);
                     curled = Mathf.SmoothStep(0f, 1f, elapsed / (reachTime * 0.6f));
                     helper = outward;
-                    closing = 0.5f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(ClosingFrom, 1f, elapsed / reachTime));
+                    closing = 0f;
                     break;
                 case HandStage.Grasping:
-                    closing = 0.5f + 0.5f * Mathf.SmoothStep(0f, 1f, elapsed / GraspTime);
-                    lying = Tilted(plan.Foot, grip.tilt * Mathf.SmoothStep(0f, 1f, elapsed / GraspTime));
-                    hand = Stretched(PalmOn(lying.Value));
+                {
+                    float share1 = elapsed / ReachPath.GraspTime(grip.kind);
+                    closing = ReachPath.Closing(grip.kind, share1);
+                    hand = Stretched(ReachPath.Grasp(item, grip, plan.Foot, flat, plan.Slope, Mathf.Clamp01(share1), out var foot));
+                    lying = foot;
                     break;
+                }
                 case HandStage.Lowering:
                 {
                     slope = Mathf.Lerp(slopeFrom, plan.Slope, Mathf.SmoothStep(0f, 1f, outward * 1.4f));
                     carried = Mathf.Lerp(carriedFrom, 0f, Mathf.SmoothStep(0f, 1f, outward * 1.4f));
-                    hand = Pass(Carry(clip), Stretched(PalmOn(Tilted(plan.Foot, grip.tilt))), outward, true);
+                    hand = Pass(Carry(clip), Stretched(plan.Palm), outward, true);
                     helper = hanging ? outward : 1f;
                     break;
                 }
                 case HandStage.Releasing:
                 {
-                    float opened = Mathf.SmoothStep(0f, 1f, elapsed / ReleaseTime);
-                    closing = 1f - opened;
-                    lying = Tilted(plan.Foot, grip.tilt * closing);
-                    hand = Stretched(PalmOn(lying.Value));
+                    float share1 = 1f - elapsed / ReachPath.GraspTime(grip.kind);
+                    closing = Mathf.Min(closing, ReachPath.Closing(grip.kind, share1));
+                    hand = Stretched(ReachPath.Grasp(item, grip, plan.Foot, flat, plan.Slope, Mathf.Clamp01(share1), out var foot));
+                    lying = foot;
                     break;
                 }
                 // Lifting, holding and withdrawing are one movement back. At its end the hand only follows the body.
@@ -408,31 +475,55 @@ namespace PersonalAI.Character
                     if (!released)
                     {
                         float settled = Mathf.SmoothStep(0f, 1f, returned * 1.4f);
-                        slope = slopeFrom * (1f - settled);
+                        slope = Mathf.Lerp(slopeFrom, ReachPath.CarriedSlope(grip.kind), settled);
                         carried = Mathf.Lerp(carriedFrom, 1f, settled);
                     }
+                    if (released && let) returned = Ease(elapsed / returnTime, Sliding(returnTime), 0f);
                     hand = returned >= 1f ? released ? clip : Carry(clip) : Pass(released ? clip : Carry(clip), There(from), 1f - returned, !released);
                     if (released)
                     {
                         curled = curledFrom * (1f - returned);
                         helper = Mathf.Min(help, 1f - returned);
-                        closing = Mathf.Min(closing, 0.3f * (1f - returned));
+                        closing = 0f;
                     }
                     else if (hanging) helper = Mathf.Max(Ease(lap), 1f - returned * 2.5f);
                     break;
             }
             hand = Mend(hand);
+            PassBy(lying.HasValue || !Held || hanging || lap > 0f ? null : hand.palm.In(Foot(slope)));
+            hand.palm.position += aside;
             share = hand.own;
             float missing = arm.Reach(hand.palm, body.rotation * hand.pole, share);
-            shown = Seen(new Hold { palm = arm.Palm, pole = hand.pole, own = share });
+            shown = Seen(new Hold { palm = new Pose(arm.Palm.position - aside, arm.Palm.rotation), pole = hand.pole, own = share });
             if (lying.HasValue) Missed = Mathf.Max(Missed, missing);
-            arm.Curl(curled, closing, carried);
+            else if (Held && !hanging) KeepUpright();
+            // The fingers have to be ready when they begin to close.
+            arm.Fingers.Work(Stage == HandStage.Grasping || Stage == HandStage.Releasing);
+            if (grip.helper) other.Fingers.Work(Stage == HandStage.Grasping || Stage == HandStage.Releasing);
+            arm.Fingers.Curl(curled, closing, carried);
             if (lying.HasValue) item.MoveTo(lying.Value);
             else if (Held) item.MoveTo(arm.Palm.In(Foot(slope)));
             Help(helper);
             if (help <= 0f && lean.Angle > 0f)
                 other.Upper.rotation = Quaternion.AngleAxis(-lean.Angle * Hanging, body.right) * other.Upper.rotation;
             Finish();
+        }
+
+        // What is carried upright does not go through other things on the way.
+        private void PassBy(Pose? foot)
+        {
+            var wanted = foot.HasValue ? item.Aside(foot.Value, plan.Foot, next) : Vector3.zero;
+            aside = Vector3.MoveTowards(aside, wanted, AsideChange * Time.deltaTime);
+        }
+
+        // The hand slopes more or less on the way, and something level stays upright in it. The fingers go along.
+        private void KeepUpright()
+        {
+            float down = Mathf.Asin(Mathf.Clamp(-(arm.Palm.rotation * Vector3.forward).y, -1f, 1f)), before = Mathf.Asin(Mathf.Clamp(-(flat.rotation * Vector3.forward).y, -1f, 1f));
+            // A hand that points straight down does not slope.
+            if (Mathf.Abs(before) > 1.2f) return;
+            slope = Mathf.Max(0f, (down - before) * Mathf.Rad2Deg);
+            carried = plan.Slope > 0f ? 1f - Mathf.Clamp01(slope / plan.Slope) : 1f;
         }
 
         // After a change of the plan the hand goes on from where it is and gets back on its line.
@@ -462,7 +553,7 @@ namespace PersonalAI.Character
             var pole = Vector3.Slerp(Limb.Pole(other.Upper, other.Lower, other.Hand).normalized,
                 body.rotation * new Vector3(other.Side * 0.6f, -0.7f, -0.45f).normalized, help);
             other.Reach(new Pose(Vector3.Lerp(clip.position, goal.position, help), Quaternion.Slerp(clip.rotation, goal.rotation, help)), pole, help);
-            other.Curl(help, closing, carried);
+            other.Fingers.Curl(help, closing, carried);
         }
 
         // Whether the real hand is where the fingers are to close or open.
@@ -478,7 +569,7 @@ namespace PersonalAI.Character
             if (Stage == HandStage.Reaching && elapsed >= reachTime)
             {
                 // Where the thing is now, not where it was.
-                if (Touches(item.Foot.In(ReachPlanner.Sloped(flat, plan.Slope))))
+                if (Touches(ReachPath.Grasp(item, grip, item.Foot, flat, plan.Slope, 0f, out _)))
                 {
                     item.Hold(this);
                     Set(HandStage.Grasping);
@@ -489,14 +580,21 @@ namespace PersonalAI.Character
                 item.Release(this);
                 Leave();
             }
-            else if (Stage == HandStage.Grasping && elapsed >= GraspTime)
+            else if (Stage == HandStage.Grasping && elapsed >= ReachPath.GraspTime(grip.kind))
             {
                 closing = 1f;
-                Set(HandStage.Lifting);
+                slope = plan.Slope;
+                // The palm is where it should be, but only the fingers can hold something. Otherwise it is put down again at once.
+                if (arm.Fingers.Holds(item, grip.kind)) Set(HandStage.Lifting);
+                else
+                {
+                    Failure = "NotHeld";
+                    Set(HandStage.Releasing);
+                }
             }
             else if (Stage == HandStage.Lowering && elapsed >= reachTime)
             {
-                if (Touches(PalmOn(Tilted(plan.Foot, grip.tilt))))
+                if (Touches(plan.Palm))
                 {
                     Set(HandStage.Releasing);
                     return;
@@ -504,22 +602,22 @@ namespace PersonalAI.Character
                 Failure = "NotReached";
                 Leave();
             }
-            else if (Stage == HandStage.Releasing && elapsed >= ReleaseTime)
+            else if (Stage == HandStage.Releasing && elapsed >= ReachPath.GraspTime(grip.kind))
             {
                 item.MoveTo(plan.Foot);
                 item.Release(this);
-                released = true;
+                released = let = true;
                 Leave();
             }
             else if (Stage == HandStage.Lifting || Stage == HandStage.Withdrawing || Stage == HandStage.Holding)
             {
-                if (Moving && elapsed >= ReturnTime * FreeAfter)
+                if (Moving && elapsed >= returnTime * FreeAfter)
                 {
                     Moving = false;
                     motor.Release(this);
                     if (!released) Stage = HandStage.Holding;
                 }
-                if (elapsed < ReturnTime) return;
+                if (elapsed < returnTime) return;
                 lean.Share = 0f;
                 if (released) Rest();
             }
@@ -555,8 +653,8 @@ namespace PersonalAI.Character
                 if (item.State == GrabState.Held) item.MoveTo(home);
                 item.Release(this);
             }
-            left.Restore();
-            right.Restore();
+            left.Fingers?.Restore();
+            right.Fingers?.Restore();
             Rest();
         }
     }

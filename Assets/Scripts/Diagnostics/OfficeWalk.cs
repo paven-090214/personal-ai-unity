@@ -283,6 +283,7 @@ namespace PersonalAI.Diagnostics
                     "MotionMissing" => "실행하지 못함 · 필요한 동작이 없음",
                     "OutOfReach" => "할 수 없음 · 손이 닿지 않음",
                     "NotReached" => "그만둠 · 손이 물건에 닿지 않음",
+                    "NotHeld" => "그만둠 · 손가락이 물건을 잡지 못함",
                     "PathBlocked" => "할 수 없음 · 팔이 지나갈 자리가 없음",
                     "ObjectTaken" => "집을 수 없음 · 사용 중",
                     "ObjectMoved" => "그만둠 · 물건이 움직임",

@@ -96,6 +96,7 @@ namespace PersonalAI.Actions
             noted = Now;
             reach = plan;
             arrived = handling = settled = stopped = false;
+            if (type == "place") hands.Head(plan);
             walker.Approach(plan.Stand, plan.Heading);
             command = walker.CommandId;
         }

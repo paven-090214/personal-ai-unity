@@ -1,0 +1,135 @@
+using PersonalAI.Interactions;
+using UnityEngine;
+
+namespace PersonalAI.Character
+{
+    // The one line along which a hand goes out to something and comes back, and how it slides into place there.
+    internal static class ReachPath
+    {
+        // Metres. The hand comes from a little above, so the fingers close round the thing instead of pushing it, and passes over
+        // the edge of the table on the way.
+        private const float Clear = 0.06f, Behind = 0.05f, Above = 0.03f, Edge = 0.05f, Outside = 0.05f;
+        // How far the side of the hand is below its middle when the thumb is on top.
+        private const float HalfHand = 0.045f;
+        // How far the fingers reach below a hand that points down, and the share of the way from which on it is above the place.
+        private const float FingersBelow = 0.09f, StillAbove = 0.5f;
+        // Shares of the way after which the hand has turned the way it takes hold, and the way it puts something down.
+        private const float TurnedBy = 0.85f, LevelBy = 0.75f;
+        // From the palm to the pads of the fingers, and to the knuckles.
+        private const float Pads = 0.055f;
+        private static readonly Vector3 Knuckles = new Vector3(0f, 0.012f, 0.017f);
+        // The bar of a handle in a hand that has its fingers through it.
+        private static readonly Vector3 Bar = new Vector3(0f, -0.021f, 0.02f);
+        // How much room a finger needs under an edge, and how far from the edge its tip begins.
+        private const float FingerRoom = 0.0135f, TipOutside = 0.008f;
+        // The near edge is up after this share of the slide.
+        private const float RaisedBy = 0.45f;
+
+        // The hand slopes down towards its fingers, as it does at the end of an arm that comes from above. Under an edge the fingers
+        // stay flat and the hand turns at the knuckles, and with a handle it turns about the bar. On something flat the pads stay where they are, and beside something the palm.
+        public static Pose Sloped(Pose flat, float degrees, GripKind kind)
+        {
+            var fingers = flat.rotation * Vector3.forward;
+            var axis = Vector3.Cross(Vector3.up, fingers);
+            if (degrees == 0f || axis.magnitude < 0.3f) return flat;
+            var turn = Quaternion.AngleAxis(degrees, axis);
+            var pivot = kind == GripKind.Edge ? flat.position + flat.rotation * Knuckles : kind == GripKind.Handle ? flat.position + flat.rotation * Bar :
+                flat.position + fingers * (Pads * Mathf.Abs((flat.rotation * Vector3.up).y));
+            return new Pose(pivot + turn * (flat.position - pivot), turn * flat.rotation);
+        }
+
+        // The slope of the hand while it carries the thing. Something held by its edge hangs between the thumb and the fingers.
+        public static float CarriedSlope(GripKind kind) => kind == GripKind.Edge ? 25f : 0f;
+        // Seconds between the first touch and a firm hold, and back.
+        public static float GraspTime(GripKind kind) => kind == GripKind.Edge ? 0.5f : kind == GripKind.Handle ? 0.42f : 0.18f;
+        // How fast the slide begins, as a multiple of its mean speed.
+        public static float Entering(GripKind kind) => kind == GripKind.Edge ? 0.5f : 2f;
+
+        // The near edge is raised by this angle, about the far edge. Flat is the palm seen from the foot.
+        public static Pose Tilted(Grabbable item, Pose foot, Pose flat, float degrees)
+        {
+            if (degrees == 0f) return foot;
+            var ahead = Vector3.ProjectOnPlane(foot.In(flat).rotation * Vector3.forward, Vector3.up).normalized;
+            var edge = foot.position + ahead * item.Extent(Quaternion.Inverse(foot.rotation) * ahead);
+            var turn = Quaternion.AngleAxis(degrees, Vector3.Cross(Vector3.up, ahead));
+            return new Pose(edge + turn * (foot.position - edge), turn * foot.rotation);
+        }
+
+        // Taking hold and letting go. Share: 0 where the hand arrives, 1 when it holds the thing. Lying is the foot of the thing
+        // meanwhile. Returns the palm.
+        public static Pose Grasp(Grabbable item, Grip grip, Pose foot, Pose flat, float slope, float share, out Pose lying)
+        {
+            lying = Tilted(item, foot, flat, grip.tilt * Mathf.SmoothStep(0f, 1f, share / RaisedBy));
+            var palm = lying.In(Sloped(flat, slope, grip.kind));
+            if (grip.slide <= 0f || share >= 1f) return palm;
+            if (grip.kind != GripKind.Edge)
+            {
+                float left = 1f - Mathf.Clamp01(share / 0.8f);
+                palm.position += palm.rotation * Vector3.up * (grip.slide * left * left);
+                return palm;
+            }
+            float start = Entering(grip.kind), inside = share * (start + share * (3f - 2f * start + share * (start - 2f)));
+            var inwards = flat.rotation * Vector3.forward;
+            // The fingers stay above what the thing lies on until its edge is high enough for them.
+            float depth = 2f * item.Extent(inwards) - Mathf.Max(0f, grip.slide * inside - TipOutside);
+            float raised = depth * Mathf.Sin(Vector3.Angle(lying.rotation * Vector3.up, foot.rotation * Vector3.up) * Mathf.Deg2Rad);
+            palm.position += lying.rotation * inwards * (grip.slide * (inside - 1f)) + Vector3.up * Mathf.Max(0f, FingerRoom - raised);
+            return palm;
+        }
+
+        // How far the fingers are closed meanwhile.
+        public static float Closing(GripKind kind, float share) => Mathf.SmoothStep(0f, 1f, kind == GripKind.Round ? share : (share - 0.5f) / 0.5f);
+
+        // Where the hand comes from, seen from the place where it arrives.
+        public static Vector3 Side(GripKind kind, Pose palm)
+        {
+            if (kind == GripKind.Handle) return palm.rotation * Vector3.up * Clear;
+            if (kind == GripKind.Edge) return Vector3.up * Outside - Vector3.ProjectOnPlane(palm.rotation * Vector3.forward, Vector3.up).normalized * Outside;
+            return palm.rotation * new Vector3(0f, Clear, -Behind) + Vector3.up * Above;
+        }
+
+        // Share: 0 beside the body, 1 at the place.
+        public static Vector3 At(Vector3 near, Pose far, float share, GripKind kind) => At(near, far, far.position + Side(kind, far), Edge + HalfHand * Mathf.Abs((far.rotation * Vector3.right).y), share);
+
+        // With empty hands.
+        public static Pose To(Pose near, Pose far, float share, GripKind kind)
+        {
+            var palm = new Pose(At(near.position, far, share, kind), Turn(near, far, share / TurnedBy));
+            // The fingers that point down on the way must not touch what the hand is still above.
+            float down = Mathf.Max(0f, -(palm.rotation * Vector3.forward).y) - Mathf.Max(0f, -(far.rotation * Vector3.forward).y);
+            palm.position.y += Mathf.Max(0f, down) * FingersBelow * Mathf.SmoothStep(0f, 1f, share / StillAbove);
+            return palm;
+        }
+
+        // With a thing in the hand: straight up from its place, and high enough for what hangs below the hand.
+        public static Pose Over(Pose near, Pose far, float share, float hang) =>
+            new Pose(At(near.position, far, far.position + Vector3.up * (Clear + Above + hang * 0.35f), Edge + hang * 0.9f, share), Turn(near, far, share / LevelBy));
+
+        // The palm while something hangs from the hand, seen from the body.
+        public static Quaternion Down(float side) => Quaternion.LookRotation(new Vector3(0f, -1f, 0.1f), new Vector3(side, 0f, 0f));
+
+        // Where the palm carries something upright, seen from the shoulder.
+        public static Vector3 Upright(float side, float length) => new Vector3(side * -0.01f, -length * 0.52f, length * 0.6f);
+
+        public const float UprightTurn = -20f;
+        // How far above the place where it stood or will stand.
+        public const float OverPlace = 0.03f;
+
+        // The palm turned about the upright, until the fingers point ahead and to the side by this angle.
+        public static Quaternion Ahead(Quaternion palm, float angle)
+        {
+            var ahead = palm * Vector3.forward;
+            return Quaternion.Euler(0f, angle - Mathf.Atan2(ahead.x, ahead.z) * Mathf.Rad2Deg, 0f) * palm;
+        }
+
+        private static Quaternion Turn(Pose near, Pose far, float share) => Quaternion.Slerp(near.rotation, far.rotation, Mathf.SmoothStep(0f, 1f, share));
+
+        private static Vector3 At(Vector3 near, Pose far, Vector3 before, float edge, float share)
+        {
+            var beside = near;
+            beside.y = Mathf.Max(near.y, far.position.y + edge);
+            float a = share, b = 1f - share;
+            return near * (b * b * b) + beside * (3f * b * b * a) + before * (3f * b * a * a) + far.position * (a * a * a);
+        }
+    }
+}

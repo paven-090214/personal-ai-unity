@@ -15,7 +15,8 @@ namespace PersonalAI.Tests
     // Picking things up and putting them down, with bare bones instead of a model. Contact and looks are checked separately.
     public sealed class GrabTests : WalkingRoom
     {
-        public enum Shape { Book, Cup }
+        // The last two are held as in the office: under an edge, and by a handle.
+        public enum Shape { Book, Cup, Flat, Mug }
         // The desk stands ahead of Kei. Its front edge is at z = 0.
         private const float DeskHeight = 0.74f;
         private readonly List<ActionResult> outcomes = new List<ActionResult>();
@@ -64,7 +65,21 @@ namespace PersonalAI.Tests
                 Bone(left ? HumanBodyBones.LeftFoot : HumanBodyBones.RightFoot, leg, 0f, -0.41f, -0.01f);
                 var arm = Bone(left ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm, chest, side * 0.125f, 0.18f);
                 arm = Bone(left ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm, arm, side * 0.2f, 0f, -0.002f);
-                Bone(left ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand, arm, side * 0.25f, 0f, 0.002f);
+                var hand = Bone(left ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand, arm, side * 0.25f, 0f, 0.002f);
+                if (!TestContext.CurrentContext.Test.Name.StartsWith("Fingers")) continue;
+                // The fingers of Kei in millimetres: ahead of the wrist, up, and towards the thumb.
+                for (int finger = 0; finger < 5; finger++)
+                {
+                    var parent = hand;
+                    var before = Vector3.zero;
+                    for (int joint = 0; joint < 3; joint++)
+                    {
+                        var at = Joints[finger * 3 + joint] * 0.001f;
+                        var name = (left ? HumanBodyBones.LeftThumbProximal : HumanBodyBones.RightThumbProximal) + finger * 3 + joint;
+                        parent = Bone(name, parent, side * (at.x - before.x), at.y - before.y, at.z - before.z);
+                        before = at;
+                    }
+                }
             }
             hands = model.AddComponent<HandMotion>();
             lean = model.GetComponent<BodyLean>();
@@ -75,6 +90,15 @@ namespace PersonalAI.Tests
             executor.Completed += outcomes.Add;
             executor.Interrupted += interruptions.Add;
         }
+
+        private static readonly Vector3[] Joints =
+        {
+            new Vector3(5f, 0f, 12f), new Vector3(29f, -12f, 35f), new Vector3(51f, -23f, 54f),
+            new Vector3(59f, -1f, 14f), new Vector3(87f, 0f, 15f), new Vector3(108f, 0f, 16f),
+            new Vector3(62f, 0f, 0f), new Vector3(94f, 1f, 0f), new Vector3(119f, 1f, -1f),
+            new Vector3(57f, 0f, -15f), new Vector3(88f, 0f, -16f), new Vector3(110f, 1f, -18f),
+            new Vector3(54f, -1f, -28f), new Vector3(80f, 0f, -30f), new Vector3(97f, 1f, -32f)
+        };
 
         private void AddDesk() => surface.Add(Box("Desk", new Vector3(0f, DeskHeight * 0.5f, 1f), new Vector3(2.4f, DeskHeight, 2f)));
 
@@ -91,7 +115,10 @@ namespace PersonalAI.Tests
             var item = Create(id);
             item.SetActive(false);
             var foot = new GameObject("Foot").transform;
-            var size = shape == Shape.Book ? new Vector3(0.2f, 0.03f, 0.22f) : new Vector3(0.1f, 0.11f, 0.1f);
+            bool flat = shape == Shape.Book || shape == Shape.Flat;
+            // Its handle points towards Kei.
+            if (shape == Shape.Mug) heading += 180f;
+            var size = flat ? new Vector3(0.2f, 0.03f, 0.22f) : new Vector3(0.104f, 0.109f, 0.104f);
             item.transform.SetPositionAndRotation(position + new Vector3(0.05f, 0.02f, 0.03f), Quaternion.Euler(90f, heading, 20f));
             foot.SetPositionAndRotation(position, Quaternion.Euler(0f, heading, 0f));
             foot.SetParent(item.transform, true);
@@ -102,33 +129,64 @@ namespace PersonalAI.Tests
                 palm.SetParent(foot, true);
                 return palm;
             }
-            var grips = shape == Shape.Book
-                ? Enumerable.Range(0, 4).Select(i => Quaternion.Euler(0f, i * 90f, 0f) * Vector3.forward)
-                    .Select(way => (Palm(way * -0.09f + Vector3.up * size.y, way, Vector3.up), GripHand.Either, 0f, 45f, 5f)).ToArray()
-                : new[]
+            Grip[] Edges() => Enumerable.Range(0, 4).Select(i =>
+            {
+                var way = Quaternion.Euler(0f, i * 90f, 0f) * Vector3.forward;
+                float half = i % 2 == 0 ? size.z * 0.5f : size.x * 0.5f;
+                return shape == Shape.Book ? new Grip { palm = Palm(way * -0.09f + Vector3.up * size.y, way, Vector3.up), hand = GripHand.Either, slope = 45f, tilt = 5f } :
+                    new Grip
+                    {
+                        kind = GripKind.Edge, palm = Palm(way * (-half - 0.04f) + Vector3.up * 0.0045f, way, Vector3.down),
+                        thumb = Palm(way * (-half + 0.014f) + Vector3.up * size.y, way, Vector3.up), hand = GripHand.Either, slope = 45f, tilt = 8f, slide = 0.063f
+                    };
+            }).ToArray();
+            var handle = new GameObject("Handle").transform;
+            handle.position = foot.position + foot.rotation * new Vector3(0f, 0.062f, 0.0755f);
+            handle.SetParent(foot, true);
+            Grip Round(float side) => shape == Shape.Cup
+                ? new Grip { palm = Palm(new Vector3(-side * 0.03f, 0.05f, -0.052f), Vector3.right * side, Vector3.back), spread = 180f, slope = 30f }
+                : new Grip
                 {
-                    (Palm(new Vector3(-0.03f, 0.05f, -0.052f), Vector3.right, Vector3.back), GripHand.Right, 180f, 30f, 0f),
-                    (Palm(new Vector3(0.03f, 0.05f, -0.052f), Vector3.left, Vector3.back), GripHand.Left, 180f, 30f, 0f)
+                    kind = GripKind.Handle, palm = Palm(new Vector3(-side * 0.021f, 0.0575f, 0.096f), Vector3.back, Vector3.left * side),
+                    thumb = Palm(new Vector3(-side * 0.002f, 0.0905f, 0.0695f), Vector3.back, new Vector3(0f, 0.85f, 0.5f)), middle = handle, spread = 15f, slope = 30f, slide = 0.05f
                 };
+            var grips = flat ? Edges() : new[] { Round(1f), Round(-1f) };
+            if (!flat)
+            {
+                grips[0].hand = GripHand.Right;
+                grips[1].hand = GripHand.Left;
+            }
             var thing = item.AddComponent<Grabbable>();
             Fill(thing, fields =>
             {
                 fields.FindProperty("id").stringValue = id;
                 fields.FindProperty("foot").objectReferenceValue = foot;
                 fields.FindProperty("size").vector3Value = size;
-                fields.FindProperty("round").boolValue = shape == Shape.Cup;
-                fields.FindProperty("carry").enumValueIndex = (int)(shape == Shape.Cup ? CarryStyle.Upright : CarryStyle.Hanging);
+                fields.FindProperty("round").boolValue = !flat;
+                fields.FindProperty("carry").enumValueIndex = (int)(flat ? CarryStyle.Hanging : CarryStyle.Upright);
                 var list = fields.FindProperty("grips");
                 list.arraySize = grips.Length;
                 for (int i = 0; i < grips.Length; i++)
                 {
                     var grip = list.GetArrayElementAtIndex(i);
-                    grip.FindPropertyRelative("palm").objectReferenceValue = grips[i].Item1;
-                    grip.FindPropertyRelative("hand").intValue = (int)grips[i].Item2;
-                    grip.FindPropertyRelative("spread").floatValue = grips[i].Item3;
-                    grip.FindPropertyRelative("slope").floatValue = grips[i].Item4;
-                    grip.FindPropertyRelative("tilt").floatValue = grips[i].Item5;
+                    grip.FindPropertyRelative("kind").enumValueIndex = (int)grips[i].kind;
+                    grip.FindPropertyRelative("palm").objectReferenceValue = grips[i].palm;
+                    grip.FindPropertyRelative("thumb").objectReferenceValue = grips[i].thumb;
+                    grip.FindPropertyRelative("middle").objectReferenceValue = grips[i].middle;
+                    grip.FindPropertyRelative("hand").intValue = (int)grips[i].hand;
+                    grip.FindPropertyRelative("spread").floatValue = grips[i].spread;
+                    grip.FindPropertyRelative("slope").floatValue = grips[i].slope;
+                    grip.FindPropertyRelative("tilt").floatValue = grips[i].tilt;
+                    grip.FindPropertyRelative("slide").floatValue = grips[i].slide;
                 }
+                if (shape != Shape.Mug) return;
+                list = fields.FindProperty("bars");
+                list.arraySize = 1;
+                list.GetArrayElementAtIndex(0).FindPropertyRelative("radius").floatValue = 0.0058f;
+                var points = list.GetArrayElementAtIndex(0).FindPropertyRelative("points");
+                var bar = new[] { new Vector2(0.088f, 0.053f), new Vector2(0.0855f, 0.064f), new Vector2(0.0785f, 0.0725f), new Vector2(0.062f, 0.0755f), new Vector2(0.049f, 0.072f), new Vector2(0.034f, 0.052f) };
+                points.arraySize = bar.Length;
+                for (int i = 0; i < bar.Length; i++) points.GetArrayElementAtIndex(i).vector3Value = new Vector3(0f, bar[i].x, bar[i].y);
             });
             item.SetActive(true);
             return thing;
@@ -331,7 +389,109 @@ namespace PersonalAI.Tests
             return null;
         }
 
-        // A higher thing needs less of the back, and nothing on a desk needs a deep bow.
+        // The thumb and the fingers have hold of it from both sides, a cup stays upright, and nothing is turned with a jerk.
+        [UnityTest]
+        public IEnumerator FingersHoldIt([Values(Shape.Flat, Shape.Mug)] Shape shape)
+        {
+            AddDesk();
+            yield return null;
+            var thing = Thing("thing", shape, OnDesk(-0.4f));
+            var place = Place("place", OnDesk(0.4f));
+            float tipped = 0f, turned = 0f;
+            var last = thing.Foot.rotation;
+            for (int round = 0; round < 2; round++)
+            {
+                if (round == 0) executor.PickUp("a", "thing");
+                else executor.Place("b", "place");
+                bool raised = false;
+                while (executor.Busy)
+                {
+                    yield return null;
+                    var foot = thing.Foot;
+                    tipped = Mathf.Max(tipped, Vector3.Angle(Vector3.up, foot.rotation * Vector3.up));
+                    turned = Mathf.Max(turned, Quaternion.Angle(last, foot.rotation) / Time.deltaTime);
+                    last = foot.rotation;
+                    if (hands.Stage == HandStage.Releasing) raised |= Vector3.Angle(Vector3.up, foot.rotation * Vector3.up) > 3f;
+                }
+                Ended(round == 0 ? "a" : "b", ActionStatus.Succeeded);
+                if (round == 1)
+                {
+                    Assert.AreEqual(shape == Shape.Flat, raised, "The far edge comes down first.");
+                    break;
+                }
+                yield return Settled();
+                bool left = Vector3.Distance(bones[HumanBodyBones.LeftHand].position, thing.SightPoint) < Vector3.Distance(bones[HumanBodyBones.RightHand].position, thing.SightPoint);
+                // Where the last two parts are nearest to it, seen from the foot. The fingers are only in place once the frame is done.
+                Vector3 Pad(HumanBodyBones bone)
+                {
+                    Vector3 last = bones[bone].position, before = bones[bone - 1].position;
+                    return Enumerable.Range(0, 11).Select(i => Quaternion.Inverse(thing.Foot.rotation) * (Vector3.LerpUnclamped(before, last, i * 0.15f) - thing.Foot.position))
+                        .OrderBy(thing.Distance).First();
+                }
+                Vector3 thumb = Vector3.zero, finger = Vector3.zero;
+                var look = Create("Look").AddComponent<AfterAll>();
+                look.Done = () =>
+                {
+                    thumb = Pad(left ? HumanBodyBones.LeftThumbDistal : HumanBodyBones.RightThumbDistal);
+                    finger = Pad(left ? HumanBodyBones.LeftMiddleDistal : HumanBodyBones.RightMiddleDistal);
+                };
+                yield return null;
+                yield return null;
+                look.Done = null;
+                // The bones run through the middle of the fingers, which are about 14 mm thick.
+                Assert.That(thing.Distance(thumb), Is.InRange(0.002f, 0.013f));
+                Assert.That(thing.Distance(finger), Is.InRange(0.002f, 0.013f));
+                Assert.Greater(thumb.y, shape == Shape.Flat ? thing.Size.y : 0.08f, "The thumb is on top.");
+                Assert.Less(finger.y, shape == Shape.Flat ? 0f : 0.08f);
+                Assert.Less(turned, 330f);
+            }
+            if (shape == Shape.Mug) Assert.Less(tipped, 2f);
+            Assert.AreEqual(0f, Vector3.Distance(place.Place, thing.Foot.position), 0.0005f);
+        }
+
+        // Another cup stands between the one she holds and its new place.
+        [UnityTest]
+        public IEnumerator CarriesItPastOtherThings([Values(-0.25f, -0.2f, 0.2f, 0.25f)] float to)
+        {
+            AddDesk();
+            yield return null;
+            var thing = Thing("thing", Shape.Mug, OnDesk(0f));
+            var other = Thing("other", Shape.Mug, OnDesk(to));
+            Place("place", OnDesk(to * 2.1f));
+            var rest = other.Foot;
+            yield return Take("thing");
+            yield return Settled();
+            float least = 1f;
+            Assert.AreEqual(ActionStatus.Accepted, executor.Place("b", "place").Status);
+            while (executor.Busy)
+            {
+                yield return null;
+                least = Mathf.Min(least, thing.Gap(other, thing.Foot, out _));
+            }
+            Ended("b", ActionStatus.Succeeded);
+            Assert.Greater(least, 0.003f);
+            Assert.AreEqual(0f, Vector3.Distance(rest.position, other.Foot.position));
+        }
+
+        // The palm is where it should be, but nothing is between the fingers.
+        [UnityTest]
+        public IEnumerator FingersThatMissItLeaveItThere()
+        {
+            AddDesk();
+            yield return null;
+            var thing = Thing("thing", Shape.Flat, OnDesk(0f));
+            foreach (var grip in thing.Grips) grip.palm.position += Vector3.up * 0.12f;
+            var before = thing.Foot;
+            Assert.AreEqual(ActionStatus.Accepted, executor.PickUp("a", "thing").Status);
+            yield return Done();
+            Ended("a", ActionStatus.Failed, "NotHeld");
+            Assert.AreEqual(0f, Vector3.Distance(before.position, thing.Foot.position), 0.0005f);
+            Assert.AreEqual(GrabState.Available, thing.State);
+            yield return Settled();
+            HandsFree();
+        }
+
+        // A higher thing needs less of the back, and nothing on a desk needs a deep bow. The knees only give way a little.
         [UnityTest]
         public IEnumerator BendsOnlyAsFarAsNeeded()
         {
@@ -341,6 +501,7 @@ namespace PersonalAI.Tests
             surface.Add(Box("Shelf", new Vector3(0.6f, 0.95f, 0.3f), new Vector3(0.6f, 0.02f, 0.5f)));
             Thing("high", Shape.Cup, new Vector3(0.6f, 0.96f, 0.13f));
             var largest = new Dictionary<string, float>();
+            float tall = bones[HumanBodyBones.Hips].position.y, lowest = tall;
             foreach (string id in new[] { "high", "low" })
             {
                 executor.PickUp(id, id);
@@ -349,6 +510,7 @@ namespace PersonalAI.Tests
                 {
                     yield return null;
                     largest[id] = Mathf.Max(largest[id], lean.Angle);
+                    lowest = Mathf.Min(lowest, bones[HumanBodyBones.Hips].position.y);
                 }
                 Ended(id, ActionStatus.Succeeded);
                 if (id == "low") break;
@@ -361,7 +523,8 @@ namespace PersonalAI.Tests
             }
             Assert.Less(largest["high"], largest["low"] + 0.1f);
             Assert.Less(largest["high"], 12f);
-            Assert.Less(largest["low"], 26f);
+            Assert.Less(largest["low"], 36f);
+            Assert.Less(tall - lowest, 0.1f);
         }
 
         // She may stand closer to a desk than she walks past it, but only to use something there.
@@ -693,6 +856,14 @@ namespace PersonalAI.Tests
             Assert.Less(Vector3.Distance(bones[HumanBodyBones.LeftHand].position, helper.position), 0.07f);
             Assert.Less(Vector3.Distance(bones[HumanBodyBones.RightHand].position, thing.Grips[0].palm.position), 0.07f);
         }
+    }
+
+    // Runs when everything else has moved in this frame.
+    [DefaultExecutionOrder(5000)]
+    public sealed class AfterAll : MonoBehaviour
+    {
+        public System.Action Done;
+        private void LateUpdate() => Done?.Invoke();
     }
 
     // Puts the bones back before each frame, as a clip does.

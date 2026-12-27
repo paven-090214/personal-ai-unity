@@ -16,8 +16,9 @@ namespace PersonalAI.Character
     {
         // How the angle is shared out. Spine and chest have the same.
         private const float HipShare = 0.6f;
-        // To keep the balance.
-        private const float HipsBack = 0.09f, KneesBack = 0.3f;
+        // To keep the balance: the upper body is more than half of the weight, so the hips go back while it leans forward, and the
+        // weight stays over the feet. It may come forward a little, as it does when someone reaches for something.
+        private const float HipsBack = 0.11f, KneesBack = 0.3f;
         // Per second, when the goal changes on the way.
         private const float AngleChange = 40f, DownChange = 0.15f;
         private Transform body, hips, spine, chest;
