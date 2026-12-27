@@ -51,8 +51,11 @@ namespace PersonalAI.Diagnostics
         private FootContactPreview feet;
         private StrideContact stride;
         private StepTurn turn;
+        private WalkTurn walkTurn;
+        private bool walkingTurn = true, walkFirst;
         private KeiPosture posture;
         private HairLimits hairLimits;
+        private static readonly int[] TurnAngles = { 45, -90, 90, 180 };
         private int turnAngle = 180;
         private bool refined = true;
         private static readonly string[] Trials = { "원본", "발 높이", "발 고정", "발목 회전", "양발 간격", "자세", "전체" };
@@ -67,6 +70,7 @@ namespace PersonalAI.Diagnostics
         private bool CompareCasual => Refined && source == 2 && action == 1;
         private bool Refined => useStepTurn && Enhanced && refined;
         private bool StepTurning => Refined && action == 2;
+        private bool WalkTurning => StepTurning && walkingTurn && walkTurn.Supports(turnAngle, walkFirst);
         private HairPreview hair;
         private MotionGrid grid;
         private float fixedSize;
@@ -100,6 +104,7 @@ namespace PersonalAI.Diagnostics
                 hairLimits = animator.gameObject.AddComponent<HairLimits>();
                 turn = animator.gameObject.AddComponent<StepTurn>();
                 turn.enabled = false;
+                walkTurn = animator.gameObject.AddComponent<WalkTurn>();
             }
             fixedClear = viewCamera.clearFlags;
             fixedBackground = viewCamera.backgroundColor;
@@ -146,6 +151,7 @@ namespace PersonalAI.Diagnostics
             if (turn)
             {
                 turn.enabled = false;
+                walkTurn.enabled = false;
                 posture.enabled = Refined && (!CompareCasual || trial >= 5);
                 posture.WalkingBlend = 0f;
                 hairLimits.enabled = Refined;
@@ -164,10 +170,9 @@ namespace PersonalAI.Diagnostics
             motor.SetVelocity(Vector3.zero);
             motor.enabled = !capturedMotion;
             pose.enabled = source == 1;
-            rootMotion.enabled = capturedMotion && !StepTurning;
-            animator.applyRootMotion = capturedMotion && !StepTurning;
             animator.runtimeAnimatorController = UseCalibrated ? calibrated : Enhanced ? loopController :
                 capturedMotion ? (contact && contactController ? contactController : captured) : previous;
+            rootMotion.enabled = animator.applyRootMotion = capturedMotion && (!StepTurning || WalkTurning);
             animator.Rebind();
             var origin = !capturedMotion && action == 2 ? comparison.TurnOrigin : start.position;
             transform.SetPositionAndRotation(origin, action == 0 ? start.rotation : Quaternion.identity);
@@ -176,7 +181,7 @@ namespace PersonalAI.Diagnostics
             else
                 comparison.Preview(action == 2, 0f, action == 0);
             animator.Update(0f);
-            if (StepTurning && mode == 0) turn.Begin(turnAngle);
+            if (StepTurning && mode == 0) BeginTurn();
             vrm.Runtime.SpringBone.RestoreInitialTransform();
             elapsed = 0f;
         }
@@ -208,7 +213,7 @@ namespace PersonalAI.Diagnostics
                 Restart();
             }
             if (paused || finished) return;
-            if (turn && StepTurning && phase == Phase.Settling && !turn.enabled) stride.enabled = contact;
+            if (turn && StepTurning && !WalkTurning && phase == Phase.Settling && !turn.enabled) stride.enabled = contact;
             if (posture)
             {
                 float blend = source == 2 && action == 1 && phase == Phase.Moving ? 1f : 0f;
@@ -230,14 +235,20 @@ namespace PersonalAI.Diagnostics
             if (action != 0 && elapsed >= duration) Finish();
         }
 
+        private void BeginTurn()
+        {
+            if (WalkTurning) walkTurn.Begin(turnAngle, walkFirst);
+            else turn.Begin(turnAngle);
+        }
+
         private void UpdateTurn()
         {
             if (phase == Phase.Ready && elapsed >= 0.8f)
             {
                 phase = Phase.Moving;
-                turn.Begin(turnAngle);
+                BeginTurn();
             }
-            else if (phase == Phase.Moving && turn.Complete)
+            else if (phase == Phase.Moving && (WalkTurning ? walkTurn.Complete : turn.Complete))
             {
                 phase = Phase.Settling;
                 elapsed = 0f;
@@ -355,7 +366,7 @@ namespace PersonalAI.Diagnostics
                 return;
             }
             GUI.Box(new Rect(12, 12, 570, StepTurning || CompareCasual ? 313 : loopController ? 275 : 236), GUIContent.none);
-            var clip = StepTurning && phase == Phase.Moving ? $"제자리 회전 {turnAngle}°" : Clip(phase == Phase.Moving ? action : 0);
+            var clip = StepTurning && phase == Phase.Moving ? $"{(WalkTurning ? "걸으며 턴" : "제자리 회전")} {turnAngle}°" : Clip(phase == Phase.Moving ? action : 0);
             GUI.Label(new Rect(24, 17, 422, 30), Sources[source] + "   /   " + clip, label);
             bool replay = GUI.Button(new Rect(453, 17, 115, 28), "다시 보기", button);
             int nextSource = Buttons(Sources, source, 49);
@@ -425,18 +436,29 @@ namespace PersonalAI.Diagnostics
                 }
                 if (Refined && nextAction == 2 && nextSource >= 2)
                 {
-                    if (GUI.Button(new Rect(23, 281, 200, 32), turn.Legacy ? "이전 회전" : "빠른 회전", button))
+                    string style = walkingTurn ? "걸으며 턴" : turn.Legacy ? "제자리 · 이전" : "제자리 · 빠른";
+                    if (GUI.Button(new Rect(23, 281, 200, 32), style, button))
                     {
-                        turn.Legacy = !turn.Legacy;
+                        if (walkingTurn) walkingTurn = turn.Legacy = false;
+                        else if (!turn.Legacy) turn.Legacy = true;
+                        else walkingTurn = true;
                         replay = true;
                     }
-                    GUI.Label(new Rect(230, 281, 250, 32), $"{turn.Steps}걸음", label);
-                    int choice = turnAngle == 45 ? 0 : turnAngle == 90 ? 1 : 2;
-                    for (int i = 0; i < 3; i++)
+                    if (WalkTurning)
                     {
-                        int angle = i == 0 ? 45 : i == 1 ? 90 : 180;
-                        GUI.backgroundColor = i == choice ? Color.cyan : Color.white;
-                        if (GUI.Button(new Rect(230 + i * 75, 244, 71, 32), angle + "°", button))
+                        if (GUI.Button(new Rect(230, 281, 146, 32), walkFirst ? "걷다가 턴" : "서서 바로 턴", button))
+                        {
+                            walkFirst = !walkFirst;
+                            replay = true;
+                        }
+                    }
+                    else GUI.Label(new Rect(230, 281, 250, 32), walkingTurn ? "제자리 회전 (턴 클립 없음)" : $"{turn.Steps}걸음", label);
+                    for (int i = 0; i < TurnAngles.Length; i++)
+                    {
+                        int angle = TurnAngles[i];
+                        GUI.backgroundColor = angle == turnAngle ? Color.cyan : Color.white;
+                        string side = angle == -90 ? "좌 90°" : angle == 90 ? "우 90°" : angle + "°";
+                        if (GUI.Button(new Rect(230 + i * 57, 244, 54, 32), side, button))
                         {
                             turnAngle = angle;
                             replay = true;
