@@ -5,6 +5,7 @@ using NUnit.Framework;
 using PersonalAI.Actions;
 using PersonalAI.Character;
 using PersonalAI.Interactions;
+using UniVRM10;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -457,6 +458,51 @@ namespace PersonalAI.Tests
             AddSeat("aside", sofa.transform, 0.32f, 0.3f);
             Assert.AreEqual(before, Seat.All.Count);
             Refused(executor.Sit("a", "aside"), "UnknownSeat");
+        }
+
+        // Twelve joints under another name, as a new hairstyle may have.
+        [UnityTest, Timeout(30000)]
+        public IEnumerator LongStrandsOfAnyNameRestOnTheSeat()
+        {
+            var space = new SerializedObject(seat);
+            foreach (var (name, value) in new[] { ("front", 0.3f), ("back", 0.35f), ("backHeight", 0.3f), ("left", 0.7f), ("right", 0.7f) })
+                space.FindProperty("space." + name).floatValue = value;
+            space.ApplyModifiedPropertiesWithoutUndo();
+            var model = walker.gameObject;
+            var vrm = model.AddComponent<Vrm10Instance>();
+            // Only the list of springs is needed, not a complete avatar.
+            vrm.enabled = false;
+            var braid = new Vrm10InstanceSpringBone.Spring("braid_01");
+            var single = new Vrm10InstanceSpringBone.Spring("braid_02");
+            vrm.SpringBone.Springs.Add(braid);
+            vrm.SpringBone.Springs.Add(single);
+            var hanging = model.AddComponent<HangingStrand>();
+            var parent = model.transform;
+            for (int i = 0; i < 12; i++)
+            {
+                var joint = new GameObject("Braid " + i).transform;
+                joint.SetParent(parent, false);
+                joint.localPosition = i == 0 ? new Vector3(0f, 1.2f, -0.1f) : Vector3.down * 0.1f;
+                braid.Joints.Add(joint.gameObject.AddComponent<VRM10SpringBoneJoint>());
+                hanging.joints.Add(joint);
+                parent = joint;
+            }
+            single.Joints.Add(braid.Joints[0]);
+            var rest = model.AddComponent<HairRest>();
+            var fields = new SerializedObject(rest);
+            var strands = fields.FindProperty("strands");
+            strands.arraySize = 1;
+            strands.GetArrayElementAtIndex(0).FindPropertyRelative("prefix").stringValue = "braid";
+            strands.GetArrayElementAtIndex(0).FindPropertyRelative("thickness").floatValue = 0.03f;
+            fields.ApplyModifiedPropertiesWithoutUndo();
+            yield return null;
+            yield return SitDown();
+            yield return Wait(2f);
+            foreach (var joint in hanging.joints) Assert.Greater(joint.position.y, seat.Place.y + 0.32f, joint.name + " is in the seat");
+            executor.Stand("up");
+            yield return Done();
+            yield return Wait(2f);
+            for (int i = 1; i < 12; i++) Assert.Less((hanging.joints[i].localPosition - Vector3.down * 0.1f).magnitude, 1e-5f);
         }
 
         [UnityTest, Timeout(30000)]

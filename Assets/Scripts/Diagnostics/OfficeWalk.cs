@@ -16,13 +16,18 @@ namespace PersonalAI.Diagnostics
         private ObserverCamera observer;
         private Pose origin;
         private bool showPath;
-        private float PanelHeight => actions && Seat.All.Count > 0 ? 224f : 188f;
+        private float PanelHeight => (actions && Seat.All.Count > 0 ? 224f : 188f) + (view == ContactView ? 26f : 0f);
         // Only in rooms with a registered seat.
         private ActionExecutor actions;
         private int requests;
         private string refusal;
         private int fixedMask;
         private float fixedSize;
+        private CameraClearFlags fixedClear;
+        private Color fixedBackground;
+        // Looks at the hips from the side and shows how the skin lies on the seat.
+        private const int ContactView = 4;
+        private SeatContact contact;
         private int view;
         private GUIStyle button;
         private GUIStyle label;
@@ -43,6 +48,8 @@ namespace PersonalAI.Diagnostics
             }
             fixedMask = viewCamera.cullingMask;
             fixedSize = viewCamera.orthographicSize;
+            fixedClear = viewCamera.clearFlags;
+            fixedBackground = viewCamera.backgroundColor;
             grid = new MotionGrid(actor.Position);
             foreach (var renderer in actor.GetComponentsInChildren<Renderer>())
                 renderer.gameObject.layer = 31;
@@ -53,6 +60,15 @@ namespace PersonalAI.Diagnostics
         private void LateUpdate()
         {
             if (view == 0) return;
+            if (view == ContactView)
+            {
+                // Only Kei and the furniture she uses are drawn, on a dark background.
+                float right = contact.Seat && contact.Seat.Space.left > contact.Seat.Space.right ? -1f : 1f;
+                viewCamera.orthographicSize = Mathf.Max(0.5f, 0.6f / viewCamera.aspect);
+                viewCamera.transform.position = contact.HipBone + actor.transform.rotation * new Vector3(right * 2f, 0.12f, 0.1f);
+                viewCamera.transform.LookAt(contact.HipBone);
+                return;
+            }
             var center = actor.Position + Vector3.up * 0.89f;
             followHeading = Quaternion.Slerp(followHeading, actor.transform.rotation, 1f - Mathf.Exp(-Time.deltaTime * 9f));
             viewCamera.orthographicSize = Mathf.Max(1.12f, 1.05f / viewCamera.aspect);
@@ -67,7 +83,11 @@ namespace PersonalAI.Diagnostics
             view = next;
             observer.enabled = view == 0;
             followHeading = actor.transform.rotation;
-            grid.Show(view != 0);
+            if (view == ContactView && !contact) contact = actor.gameObject.AddComponent<SeatContact>();
+            if (contact) contact.enabled = contact.Shown = view == ContactView;
+            viewCamera.clearFlags = view == ContactView ? CameraClearFlags.SolidColor : fixedClear;
+            viewCamera.backgroundColor = view == ContactView ? new Color(0.12f, 0.14f, 0.18f) : fixedBackground;
+            grid.Show(view != 0 && view != ContactView);
             viewCamera.orthographic = view != 0;
             viewCamera.orthographicSize = view == 0 ? fixedSize : 1.08f;
             viewCamera.cullingMask = view == 0 ? fixedMask : (1 << 31) | (1 << 30);
@@ -127,7 +147,16 @@ namespace PersonalAI.Diagnostics
                 foreach (var seat in Seat.All)
                     if (GUILayout.Button(seat.Label + "에 앉기", button, GUILayout.Height(30))) Asked(actions.Sit(id, seat.Id));
             GUI.enabled = true;
+            if (GUILayout.Button(view == ContactView ? "접촉 끄기" : "접촉 보기", button, GUILayout.Height(30))) SetView(view == ContactView ? 0 : ContactView);
             GUILayout.EndHorizontal();
+        }
+
+        private string ContactText()
+        {
+            var buttocks = contact.Buttocks;
+            if (!buttocks.Measured) return "좌면 접촉 · 앉으면 측정합니다";
+            string body = buttocks.Gap > SeatContact.Touch ? $"엉덩이 뜸 {buttocks.Lift * 1000f:F1}mm" : $"엉덩이 눌림 {buttocks.Depth * 1000f:F1}mm";
+            return $"{body} · {buttocks.Area * 10000f:F0}cm² · 신발 {Mathf.Min(contact.LeftSole, contact.RightSole) * 1000f:F1}mm";
         }
 
         private void Asked(ActionResult answer)
@@ -212,6 +241,7 @@ namespace PersonalAI.Diagnostics
                 _ => "대기"
             };
             GUILayout.Label($"{status}  {actor.Speed:F2} m/s", label);
+            if (view == ContactView) GUILayout.Label(ContactText(), label);
             GUILayout.EndArea();
             var input = Event.current;
             if (view == 0 && input.type == EventType.MouseDown && input.button == 0 &&

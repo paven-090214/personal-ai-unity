@@ -10,10 +10,23 @@ namespace PersonalAI.Character
     [RequireComponent(typeof(Vrm10Instance), typeof(SitMotion))]
     public sealed class HairRest : MonoBehaviour
     {
-        // Half the thickness of a strand, and how far before the front edge it begins to slide up onto the seat.
-        [SerializeField, Min(0f)] private float hair = 0.07f, hem = 0.03f;
+        // Which springs of the model are laid on the seat. Another hairstyle or other clothes only need other entries here.
+        [System.Serializable]
+        public struct Strands
+        {
+            [Tooltip("Beginning of the names of the springs in the VRM.")] public string prefix;
+            [Min(0f), Tooltip("Half the thickness, in metres.")] public float thickness;
+            [Tooltip("Hangs down beside a narrow seat. Otherwise it stays on the seat.")] public bool hangs;
+        }
+
+        [SerializeField] private Strands[] strands =
+        {
+            new Strands { prefix = "hair_back", thickness = 0.07f, hangs = true },
+            new Strands { prefix = "hem", thickness = 0.03f }
+        };
+        // How far before the front edge a strand begins to slide up onto the seat.
         [SerializeField, Min(0.01f)] private float slope = 0.2f;
-        // What does not fit is pushed together, but never to less than this share of its length.
+        // What does not fit is pushed together. At least this share of a bone's length remains: 0.3 takes away up to 70 %.
         [SerializeField, Range(0.1f, 1f)] private float shortest = 0.3f;
 
         // How long the hair takes to follow, so that it never jumps from one side to the other.
@@ -27,7 +40,7 @@ namespace PersonalAI.Character
             public Transform joint, end;
             public Vector3 rest;
             public float length, thickness;
-            public bool hair;
+            public bool hangs;
             // Where the strand hangs, left or right of the middle. Zero in the middle.
             public float side;
             // How far it is turned away from where the springs left it, and how much of its length is shown.
@@ -36,17 +49,19 @@ namespace PersonalAI.Character
         }
 
         private readonly List<Bone[]> chains = new List<Bone[]>();
-        private readonly Quaternion[] hanging = new Quaternion[8];
+        private Quaternion[] hanging;
         private SitMotion motion;
         private bool active;
 
         private void Start()
         {
             motion = GetComponent<SitMotion>();
+            int longest = 0;
             foreach (var spring in GetComponent<Vrm10Instance>().SpringBone.Springs)
             {
-                bool isHair = spring.Name.StartsWith("hair_back");
-                if (!isHair && !spring.Name.StartsWith("hem")) continue;
+                int kind = System.Array.FindIndex(strands, s => !string.IsNullOrEmpty(s.prefix) && spring.Name.StartsWith(s.prefix, System.StringComparison.Ordinal));
+                // A single joint has no direction to lay down.
+                if (kind < 0 || spring.Joints.Count < 2 || spring.Joints.Exists(j => !j)) continue;
                 var bones = new Bone[spring.Joints.Count];
                 float x = transform.InverseTransformPoint(spring.Joints[bones.Length - 1].transform.position).x;
                 float side = Mathf.Abs(x) < 0.1f ? 0f : Mathf.Sign(x);
@@ -57,10 +72,15 @@ namespace PersonalAI.Character
                     bool last = i == bones.Length - 1;
                     var end = last ? null : spring.Joints[i + 1].transform;
                     var rest = last ? bones[i - 1].rest : end.localPosition;
-                    bones[i] = new Bone { joint = joint, end = end, rest = rest, length = joint.TransformVector(rest).magnitude, thickness = isHair ? hair : hem, hair = isHair, side = side };
+                    bones[i] = new Bone { joint = joint, end = end, rest = rest, length = joint.TransformVector(rest).magnitude, thickness = strands[kind].thickness, hangs = strands[kind].hangs, side = side };
                 }
                 chains.Add(bones);
+                longest = Mathf.Max(longest, bones.Length);
             }
+            hanging = new Quaternion[longest];
+            foreach (var kind in strands)
+                if (!GetComponent<Vrm10Instance>().SpringBone.Springs.Exists(s => !string.IsNullOrEmpty(kind.prefix) && s.Name.StartsWith(kind.prefix, System.StringComparison.Ordinal)))
+                    Debug.LogWarning($"No spring of {name} begins with \"{kind.prefix}\". It will pass through furniture.", this);
         }
 
         private void LateUpdate()
@@ -93,7 +113,7 @@ namespace PersonalAI.Character
                     }
                     active = true;
                     bone.joint.rotation = bone.turn * hanging[i];
-                    if (sitting && bone.hair) bone.share = Mathf.Min(bone.share, BeforeBack(bone));
+                    if (sitting && bone.hangs) bone.share = Mathf.Min(bone.share, BeforeBack(bone));
                     if (bone.end) bone.end.localPosition = bone.rest * bone.share;
                     else bone.joint.localScale = Vector3.one * bone.share;
                 }
@@ -131,7 +151,7 @@ namespace PersonalAI.Character
             // A strand in the middle goes to where there is more room.
             float side = bone.side != 0f ? bone.side : space.right >= space.left ? 1f : -1f;
             float edge = side > 0f ? space.right : space.left;
-            bool open = space.openSides && bone.hair;
+            bool open = space.openSides && bone.hangs;
             // Past the side of a narrow seat only the floor is below.
             bool outer = open && bone.side != 0f;
             float beside = outer ? 1f : open ? Mathf.SmoothStep(0f, 1f, (side * head.x - edge + 0.05f) / 0.05f) : 0f;

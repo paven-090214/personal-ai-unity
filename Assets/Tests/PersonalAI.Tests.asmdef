@@ -3,6 +3,7 @@
     "rootNamespace": "PersonalAI.Tests",
     "references": [
         "PersonalAI",
+        "VRM10",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],
