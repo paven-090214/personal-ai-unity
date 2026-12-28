@@ -60,6 +60,8 @@ namespace PersonalAI.Character
         private float travel, covered;
         // A cancelled walk that still has room takes its last steps.
         private bool halting;
+        // The last clip still plays, but nothing comes after it unless she sets off or stands.
+        private bool settling;
         private KeiPosture posture;
         private float pace;
         private float stopDistance;
@@ -139,6 +141,8 @@ namespace PersonalAI.Character
             walkTurn = gameObject.AddComponent<WalkTurn>();
             if (clips) walkTurn.Use(clips);
             footwork = gameObject.AddComponent<Footwork>();
+            choice = new WayChoice(new Rehearsal(LegShape.Measure(animator, motor.transform)));
+            footwork.Passing = choice.Rehearsal.Passing;
             posture = GetComponent<KeiPosture>();
             turn.enabled = false;
             animator.runtimeAnimatorController = controller;
@@ -170,6 +174,7 @@ namespace PersonalAI.Character
         {
             if (!Active || State == MoveState.Stopping) return;
             upcoming = null;
+            choosing = Choosing.Nothing;
             var before = ResolvedTarget;
             if (!alignOnly && !PlanRoute()) Fail("Unreachable");
             else if (Arriving && Vector3.Distance(before, ResolvedTarget) > BlockedTolerance || Arriving && plan == null && !Clear(Position, ResolvedTarget) ||
@@ -328,17 +333,20 @@ namespace PersonalAI.Character
             if (posture) posture.WalkingBlend = 0f;
         }
 
-        // Takes two or three steps while turning. They stay on the spot when asked to, or when there is no room to move.
-        // Refused while another command runs.
+        // Takes two or three steps on a small curve while turning, or stays on the spot when asked to. Refused while another command
+        // runs, and when there is no room.
         public bool Turn(float degrees, bool onSpot = false)
         {
             if (Active || !Available) return false;
             degrees = Mathf.Clamp(degrees, -180f, 180f);
+            var round = onSpot || !Curved ? null : Round(degrees);
+            if (round == null && !onSpot && Curved) return false;
             BeginCommand(Position, Mathf.Repeat(Heading + degrees, 360f));
             approach = false;
             alignOnly = true;
             stayOnSpot = onSpot;
-            if (onSpot || !LookRound(degrees)) BeginTurn(degrees, onSpot);
+            if (round != null) LookRound(round);
+            else BeginTurn(degrees, onSpot);
             return true;
         }
 
@@ -353,6 +361,9 @@ namespace PersonalAI.Character
             Failure = BlockReason = null;
             started = progressTime = Time.time;
             upcoming = null;
+            choosing = Choosing.Nothing;
+            stands = 0;
+            refused.Clear();
             return replaced;
         }
 
@@ -432,6 +443,8 @@ namespace PersonalAI.Character
                 return;
             }
             if (turn.enabled) turn.Cancel();
+            if (settling) animator.CrossFadeInFixedTime("Stand", StopDuration);
+            settling = false;
             stopDistance = 0f;
             step = null;
             EndPlan();
@@ -512,8 +525,9 @@ namespace PersonalAI.Character
         private void BeginStep(WalkTurnSet.Step chosen, float length, float rate = 1f)
         {
             EndPlan();
-            walking = false;
+            walking = settling = false;
             upcoming = null;
+            refused.Clear();
             step = chosen;
             turnPath = null;
             travel = Mathf.Clamp(length, chosen.shortest, chosen.longest);
@@ -546,10 +560,11 @@ namespace PersonalAI.Character
         }
 
         // From the walk loop: the last steps whose length needs the least change to end on the goal.
-        private WalkTurnSet.Step ChooseStop(float remaining, out float length)
+        private WalkTurnSet.Step ChooseStop(float remaining, out float length, out bool possible)
         {
             WalkTurnSet.Step chosen = null;
             length = 0f;
+            possible = false;
             float best = float.PositiveInfinity;
             var direction = Vector3.ProjectOnPlane(ResolvedTarget - Position, Vector3.up);
             // Turning in the end takes longer steps than coming straight.
@@ -557,14 +572,23 @@ namespace PersonalAI.Character
             if (!walkTurn.InLoop || Vector3.Angle(motor.transform.forward, direction) > (Curved ? CurveAngle : 45f)) return null;
             foreach (var option in walkTurn.Steps)
             {
-                if (option.walkIn < 0f || !walkTurn.Supports(option)) continue;
+                if (option.walkIn < 0f || !walkTurn.Supports(option) || refused.Contains(option)) continue;
                 bool now = walkTurn.Wait(option) <= Time.deltaTime;
                 float needed = remaining - walkTurn.Distance(option);
                 for (int i = 0; i < 2; i++, needed -= walkTurn.Stride, now = false)
                 {
                     float cost = Mathf.Abs(Mathf.Log(needed / option.natural)) + Mathf.Max(0f, turning - needed) * 2f;
-                    if (needed < option.shortest || needed > option.longest || cost >= best) continue;
+                    if (needed < option.shortest || needed > option.longest) continue;
+                    // The more there is left, the easier she turns on it. So the first chance is the best one.
+                    if (now && turning * TurnPerMetre > EarlyTurn)
+                    {
+                        possible = true;
+                        length = needed;
+                        return option;
+                    }
+                    if (cost >= best) continue;
                     best = cost;
+                    possible = true;
                     chosen = now ? option : null;
                     length = needed;
                 }
@@ -645,11 +669,18 @@ namespace PersonalAI.Character
             // Stepping back runs into the first step ahead.
             if (turn.enabled && !(departing && turn.Complete)) return;
             departing = false;
+            if (halting && result == MoveState.Starting && step != null && plan != null && walkTurn.Landed) GoOn();
             if (step != null && walkTurn.Complete) EndStep();
             if (State == MoveState.Turning)
             {
+                // The clip fades out by itself. The feet stand already.
+                if (plan != null && walkTurn.Complete) EndPlan();
                 walking = walkTurn.enabled && walkTurn.Complete && walkTurn.Continues;
-                if (walkTurn.enabled && !walking) return;
+                if (walkTurn.enabled && !walking)
+                {
+                    if (plan == null || alignOnly || !walkTurn.Landed) return;
+                    settling = true;
+                }
                 walkTurn.Cancel();
                 EndPlan();
                 if (alignOnly) Stop(MoveState.Arrived);
@@ -674,14 +705,22 @@ namespace PersonalAI.Character
                     {
                         if (alignments++ < MaxAlignments)
                         {
-                            BeginTurn(HeadingLeft, true);
-                            return;
+                            if (!Curved || stayOnSpot)
+                            {
+                                BeginTurn(HeadingLeft, true);
+                                return;
+                            }
+                            // Two or three steps on a small curve that ends here.
+                            result = MoveState.Starting;
                         }
-                        Failure = "WrongHeading";
-                        result = MoveState.Failed;
+                        else
+                        {
+                            Failure = "WrongHeading";
+                            result = MoveState.Failed;
+                        }
                     }
                     if (result != MoveState.Starting) Finish(result);
-                    else if (alignOnly) BeginTurn(HeadingLeft, stayOnSpot);
+                    else if (alignOnly) TurnOn();
                     else if (PlanRoute()) State = result;
                     else Fail("Unreachable");
                 }
@@ -689,12 +728,16 @@ namespace PersonalAI.Character
             }
             if (State != MoveState.Starting) return;
             var direction = route.LookAhead(Position, out float remaining);
-            if (remaining <= ArrivalTolerance)
+            if (remaining <= ArrivalTolerance && (!Curved || Mathf.Abs(HeadingLeft) <= (approach ? ApproachTolerance : HeadingTolerance)))
             {
                 Stop(MoveState.Arrived);
                 return;
             }
-            if (!walking && SetOff(remaining)) return;
+            if (!walking && Curved)
+            {
+                if (!SetOff(remaining)) Fail("NoRoom");
+                return;
+            }
             if (Shuffle()) return;
             if (Depart()) return;
             float angle = Vector3.SignedAngle(motor.transform.forward, direction, Vector3.up);
@@ -722,6 +765,31 @@ namespace PersonalAI.Character
                 walking = true;
             }
             State = MoveState.Moving;
+        }
+
+        // Goes on with a turn that was interrupted.
+        private void TurnOn()
+        {
+            if (stayOnSpot || !Curved)
+            {
+                BeginTurn(HeadingLeft, stayOnSpot);
+                return;
+            }
+            var round = alignments++ < MaxAlignments ? Round(HeadingLeft) : null;
+            if (round != null) LookRound(round);
+            else Fail("NoRoom");
+        }
+
+        // From a stand on the way she sets off again as soon as both feet are down.
+        private void GoOn()
+        {
+            halting = false;
+            step = null;
+            EndPlan();
+            walkTurn.Cancel();
+            settling = true;
+            if (PlanRoute()) State = MoveState.Starting;
+            else Fail("Unreachable");
         }
 
         private void EndStep()
@@ -833,13 +901,32 @@ namespace PersonalAI.Character
                 angle = 0f;
                 remaining = float.PositiveInfinity;
             }
-            else if (ChooseStop(remaining, out float length) is WalkTurnSet.Step last)
+            else if (ChooseStop(remaining, out float length, out bool possible) is WalkTurnSet.Step last)
             {
                 if (!Curved) BeginStep(last, length);
-                if (!Curved || Arrive(last, remaining))
+                if (!Curved || Arrive(last))
                 {
                     if (plan != null) FollowPlan();
                     else FollowStep();
+                    return;
+                }
+                refused.Add(last);
+                if (remaining < RestDistance && Rest(remaining))
+                {
+                    refused.Clear();
+                    FollowPlan();
+                    return;
+                }
+            }
+            // No last steps end there facing the right way. She comes to a stand before it, and goes the rest from there.
+            else if (refused.Count > 0 && !possible && walkTurn.InLoop)
+            {
+                bool curved = false;
+                if (Halt(MoveState.Starting) || (curved = Rest(remaining)))
+                {
+                    refused.Clear();
+                    if (curved) FollowPlan();
+                    else FollowHalt();
                     return;
                 }
             }
@@ -942,7 +1029,15 @@ namespace PersonalAI.Character
                 if (clear) stopPoint = Position + motor.transform.forward * length;
                 if (clear && walkTurn.Wait(last) <= Time.deltaTime)
                 {
-                    BeginStep(last, length - walkTurn.Distance(last));
+                    float left = length - walkTurn.Distance(last);
+                    if (last.contacts.Length > 0)
+                    {
+                        BeginPlan(new WayChoice.Option { step = last, travel = left, way = StepPlan.Ahead(new Pose(Position, motor.transform.rotation), Mathf.Clamp(left, last.shortest, last.longest)) });
+                        State = MoveState.Stopping;
+                        FollowPlan();
+                        return;
+                    }
+                    BeginStep(last, left);
                     State = MoveState.Stopping;
                 }
             }

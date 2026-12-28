@@ -139,6 +139,63 @@ namespace PersonalAI.Tests
         }
 
         [UnityTest, Timeout(30000)]
+        public IEnumerator TurnsWhereSheStandsOnlyOnACurve([Values(100f, -170f)] float angle)
+        {
+            yield return null;
+            walker.MoveTo(Vector3.zero);
+            yield return Watch();
+            var target = walker.Position;
+            float heading = walker.Heading + angle;
+            Assert.IsTrue(walker.MoveTo(target, heading));
+            yield return Watch();
+            Assert.AreEqual(MoveState.Arrived, walker.State);
+            Assert.Less(Vector3.Distance(walker.Position, target), 0.035f);
+            Assert.AreEqual(0f, Mathf.DeltaAngle(heading, walker.Heading), 3f);
+            Assert.Less(spun, 3f, "Turned on the spot.");
+        }
+
+        // She may come to stand a hair outside the walkable area.
+        [UnityTest, Timeout(30000)]
+        public IEnumerator SheLeavesAPlaceOnTheEdge([Values(0f, 90f, 180f)] float heading)
+        {
+            yield return null;
+            block.transform.position = new Vector3(0f, 0.5f, 0f);
+            surface.Rebuild();
+            // The nearest place to the furniture.
+            Assert.IsTrue(WalkRoute.Nearest(new Vector3(0f, 0f, -0.6f), out var edge));
+            walker.MoveTo(edge, heading);
+            yield return Watch();
+            Assert.AreEqual(MoveState.Arrived, walker.State);
+            walker.GetComponentInParent<CharacterMotor>().transform.position += Vector3.forward * 0.01f;
+            Assert.IsFalse(UnityEngine.AI.NavMesh.SamplePosition(walker.Position, out var hit, 0.004f, UnityEngine.AI.NavMesh.AllAreas) && Mathf.Abs(hit.position.z - walker.Position.z) < 0.001f, "Not outside.");
+            var target = new Vector3(0.5f, 0f, -3.5f);
+            Assert.IsTrue(walker.MoveTo(target));
+            yield return Watch();
+            Assert.AreEqual(MoveState.Arrived, walker.State);
+            Assert.Less(Vector3.Distance(walker.Position, target), 0.035f);
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator WithoutRoomSheDoesNotTurn()
+        {
+            yield return null;
+            walker.MoveTo(Vector3.zero);
+            yield return Watch();
+            // Furniture on all sides, close enough that she can only stand there.
+            for (int i = 0; i < 4; i++)
+                surface.Add(Box("Wall", walker.Position + Quaternion.Euler(0f, i * 90f, 0f) * new Vector3(0f, 0.5f, 0.85f), i % 2 == 0 ? new Vector3(2.7f, 1f, 1f) : new Vector3(1f, 1f, 2.7f)));
+            surface.Rebuild();
+            float before = walker.Heading;
+            Assert.IsFalse(walker.Turn(150f));
+            results.Clear();
+            // Here she would only have to turn.
+            if (walker.MoveTo(walker.Position, before + 150f)) yield return Watch();
+            Assert.AreEqual(MoveState.Failed, walker.State);
+            Assert.AreEqual(1, results.Count);
+            Assert.AreEqual(0f, Mathf.DeltaAngle(before, walker.Heading), 3f);
+        }
+
+        [UnityTest, Timeout(30000)]
         public IEnumerator TheCurveStaysClearOfFurniture()
         {
             yield return null;

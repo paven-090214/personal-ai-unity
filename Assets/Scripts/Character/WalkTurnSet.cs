@@ -27,6 +27,22 @@ namespace PersonalAI.Character
             public float longest;
             // In the order of time, both feet together. Empty in sets that only walk straight.
             public Contact[] contacts = Array.Empty<Contact>();
+            // The legs in each of the clips between which the length blends, from the shortest to the longest.
+            public Track[] tracks = Array.Empty<Track>();
+        }
+
+        // The joints of both legs at a fixed interval, seen from the body.
+        [Serializable]
+        public sealed class Track
+        {
+            public const float Interval = 1f / 30f;
+            // Hip, knee, ankle and ball of the left leg, then of the right one.
+            public const int Joints = 8;
+            // The travel for which this clip plays alone.
+            public float travel;
+            public Vector3[] joints = Array.Empty<Vector3>();
+            // How far the body has come.
+            public float[] gone = Array.Empty<float>();
         }
 
         // While a foot stands on the floor. Places are metres along the clip, for its shortest and its longest walk.

@@ -16,6 +16,8 @@ namespace PersonalAI.Character
         // How far from a corner she may leave the straight way to it.
         internal const float Rounding = 0.72f;
         private const float SampleRadius = 0.1f, Deeper = 0.1f, Aslant = 0.5f;
+        // So far outside a place still counts as inside.
+        private const float EdgeTolerance = 0.02f;
         // Lengths of the straight line at the end of a walk that has to end facing something.
         private static readonly float[] Straights = { 1.5f, 1.2f, 0.9f, 0.6f, 0.4f };
         // How tightly she walks round a corner, how far she needs to stop after it, and what a missing metre of that and a turn
@@ -26,7 +28,12 @@ namespace PersonalAI.Character
 
         public static bool Clear(Vector3 from, Vector3 to, bool near = false)
         {
-            return !NavMesh.Raycast(from, to, out _, Area(near));
+            if (!NavMesh.Raycast(from, to, out _, Area(near))) return true;
+            // A place on the edge may be a hair outside, and no way would lead from there. She may go along the edge and away from it,
+            // but not further out.
+            if (!NavMesh.SamplePosition(from, out var hit, SampleRadius, Area(near))) return false;
+            var inside = Vector3.ProjectOnPlane(hit.position - from, Vector3.up);
+            return inside.magnitude < EdgeTolerance && !NavMesh.Raycast(from + inside.normalized * (inside.magnitude + 0.001f), to + inside.normalized * (inside.magnitude + 0.001f), out _, Area(near));
         }
 
         // Free way between two places close to furniture. Kei may have come to stand a little closer to it than she should.
@@ -39,7 +46,7 @@ namespace PersonalAI.Character
         public static bool Contains(Vector3 place, bool near = false)
         {
             return NavMesh.SamplePosition(place, out var hit, SampleRadius, Area(near)) &&
-                Vector3.ProjectOnPlane(hit.position - place, Vector3.up).magnitude < 0.02f;
+                Vector3.ProjectOnPlane(hit.position - place, Vector3.up).magnitude < EdgeTolerance;
         }
 
         // Well inside, with free way ahead.

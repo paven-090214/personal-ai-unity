@@ -25,12 +25,22 @@ namespace PersonalAI.Character
             if (distance < 0.0001f) return 0f;
             way /= distance;
             float length = Mathf.Clamp(distance, Mathf.Abs(first - second) + 0.001f, longest);
-            float cos = Mathf.Clamp((first * first + length * length - second * second) / (2f * first * length), -1f, 1f);
-            var side = Vector3.ProjectOnPlane(pole, way).normalized;
-            var joint = root + (way * cos + side * Mathf.Sqrt(1f - cos * cos)) * first;
+            var joint = Joint(root, first, second, target, pole);
             upper.rotation = Quaternion.FromToRotation(lower.position - root, joint - root) * upper.rotation;
             lower.rotation = Quaternion.FromToRotation(end.position - lower.position, root + way * length - lower.position) * lower.rotation;
             return Mathf.Max(0f, distance - longest);
+        }
+
+        // Where the joint between two bones of these lengths is when the end comes to the target, or as close as it gets.
+        public static Vector3 Joint(Vector3 root, float first, float second, Vector3 target, Vector3 pole)
+        {
+            var way = target - root;
+            float distance = Mathf.Max(way.magnitude, 0.0001f);
+            way /= distance;
+            float length = Mathf.Clamp(distance, Mathf.Abs(first - second) + 0.001f, (first + second) * 0.9995f);
+            float cos = Mathf.Clamp((first * first + length * length - second * second) / (2f * first * length), -1f, 1f);
+            var side = Vector3.ProjectOnPlane(pole, way).normalized;
+            return root + (way * cos + side * Mathf.Sqrt(1f - cos * cos)) * first;
         }
 
         // Which way the joint in the middle points now.

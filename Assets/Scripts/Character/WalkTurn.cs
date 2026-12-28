@@ -11,6 +11,8 @@ namespace PersonalAI.Character
     {
         // The poses already match at both ends. The fade only absorbs the idle sway and posture.
         private const float BlendTime = 0.12f;
+        // How long the weight takes to come onto the last foot.
+        private const float LandTime = 0.2f;
         private static readonly int Travel = Animator.StringToHash("Travel");
         private static readonly int Angle = Animator.StringToHash("Angle");
         private Animator animator;
@@ -62,9 +64,21 @@ namespace PersonalAI.Character
         {
             get
             {
-                var current = animator.GetCurrentAnimatorStateInfo(0);
-                if (current.shortNameHash != state) current = animator.GetNextAnimatorStateInfo(0);
+                // While it fades in, the clip before may be the same one.
+                var current = animator.IsInTransition(0) && animator.GetNextAnimatorStateInfo(0).shortNameHash == state
+                    ? animator.GetNextAnimatorStateInfo(0) : animator.GetCurrentAnimatorStateInfo(0);
                 return current.shortNameHash == state ? current.normalizedTime * current.length * animator.speed : 0f;
+            }
+        }
+        // Both feet are down again and the body has come after them. The rest of the clip only settles into Stand.
+        public bool Landed
+        {
+            get
+            {
+                if (!enabled || Continues || !(turn is WalkTurnSet.Step last) || last.contacts.Length == 0) return false;
+                float landed = 0f;
+                foreach (var contact in last.contacts) landed = Mathf.Max(landed, contact.from);
+                return Elapsed >= landed + LandTime;
             }
         }
         // Turns can only take over while the walk loop plays on its own.
@@ -130,7 +144,7 @@ namespace PersonalAI.Character
                 // The clips play at their own speed. A slower walk eases into it.
                 animator.speed = Mathf.MoveTowards(animator.speed, rate, 2f * Time.deltaTime);
                 var current = animator.GetCurrentAnimatorStateInfo(0);
-                if (current.shortNameHash != state) return;
+                if (current.shortNameHash != state || animator.IsInTransition(0)) return;
                 float remaining = (1f - current.normalizedTime) * current.length;
                 if (remaining > (Continues ? BlendTime : 0f)) return;
                 Complete = true;
