@@ -19,7 +19,7 @@ namespace PersonalAI.Character
         private WalkTurnSet.Turn turn;
         private Quaternion heading;
         private int state;
-        private float leaving;
+        private float leaving, rate;
         public bool Complete { get; private set; }
         // The walk continues after this turn instead of settling into Stand.
         public bool Continues => turn != null && turn.walkOut >= 0f;
@@ -57,14 +57,14 @@ namespace PersonalAI.Character
             Begin(next);
         }
 
-        // Seconds into the current clip.
+        // Seconds into the current clip, as it was recorded. The length of a state is shorter when the animator plays faster.
         public float Elapsed
         {
             get
             {
                 var current = animator.GetCurrentAnimatorStateInfo(0);
                 if (current.shortNameHash != state) current = animator.GetNextAnimatorStateInfo(0);
-                return current.shortNameHash == state ? current.normalizedTime * current.length : 0f;
+                return current.shortNameHash == state ? current.normalizedTime * current.length * animator.speed : 0f;
             }
         }
         // Turns can only take over while the walk loop plays on its own.
@@ -98,10 +98,12 @@ namespace PersonalAI.Character
         public float Distance(WalkTurnSet.Turn next) => Ahead(next) * set.stride;
         public float Stride => set.stride;
 
-        public void Begin(WalkTurnSet.Step next, float travel)
+        // Pace is how fast the clip plays, compared with how it was recorded.
+        public void Begin(WalkTurnSet.Step next, float travel, float pace = 1f)
         {
             animator.SetFloat(Travel, travel);
             Begin(next);
+            rate = pace;
         }
 
         public void Begin(WalkTurnSet.Turn next)
@@ -110,6 +112,7 @@ namespace PersonalAI.Character
             state = Animator.StringToHash(next.state);
             heading = Quaternion.AngleAxis(next.angle, Vector3.up) * motor.transform.rotation;
             leaving = 0f;
+            rate = 1f;
             Complete = false;
             animator.CrossFadeInFixedTime(state, BlendTime, 0, 0f);
             enabled = true;
@@ -125,7 +128,7 @@ namespace PersonalAI.Character
             if (!Complete)
             {
                 // The clips play at their own speed. A slower walk eases into it.
-                animator.speed = Mathf.MoveTowards(animator.speed, 1f, 2f * Time.deltaTime);
+                animator.speed = Mathf.MoveTowards(animator.speed, rate, 2f * Time.deltaTime);
                 var current = animator.GetCurrentAnimatorStateInfo(0);
                 if (current.shortNameHash != state) return;
                 float remaining = (1f - current.normalizedTime) * current.length;

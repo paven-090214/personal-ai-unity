@@ -38,7 +38,7 @@ namespace PersonalAI.Character
 
     [DefaultExecutionOrder(-10)]
     [RequireComponent(typeof(Animator), typeof(StepTurn))]
-    public sealed class OfficeLocomotion : MonoBehaviour
+    public sealed partial class OfficeLocomotion : MonoBehaviour
     {
         [SerializeField] private RuntimeAnimatorController controller;
         [SerializeField, Tooltip("Uses the local clips when empty.")] private WalkTurnSet clips;
@@ -138,6 +138,7 @@ namespace PersonalAI.Character
             turn = GetComponent<StepTurn>();
             walkTurn = gameObject.AddComponent<WalkTurn>();
             if (clips) walkTurn.Use(clips);
+            footwork = gameObject.AddComponent<Footwork>();
             posture = GetComponent<KeiPosture>();
             turn.enabled = false;
             animator.runtimeAnimatorController = controller;
@@ -171,8 +172,8 @@ namespace PersonalAI.Character
             upcoming = null;
             var before = ResolvedTarget;
             if (!alignOnly && !PlanRoute()) Fail("Unreachable");
-            else if (Arriving && (Vector3.Distance(before, ResolvedTarget) > BlockedTolerance || !Clear(Position, ResolvedTarget)) ||
-                     step == null && walkTurn.enabled && !ArcClear())
+            else if (Arriving && Vector3.Distance(before, ResolvedTarget) > BlockedTolerance || Arriving && plan == null && !Clear(Position, ResolvedTarget) ||
+                     (step == null || plan != null) && walkTurn.enabled && !ArcClear())
                 Interrupt();
         }
 
@@ -182,6 +183,7 @@ namespace PersonalAI.Character
         private bool ArcClear()
         {
             if (walkTurn.Complete) return true;
+            if (plan != null) return plan.Clear(near, covered / travel);
             var from = Position;
             // A new goal arrived during the last steps. They finish straight ahead, not along a turn.
             if (turnPath == null) return Clear(from, from + motor.transform.forward * Mathf.Max(0f, travel - covered));
@@ -336,7 +338,7 @@ namespace PersonalAI.Character
             approach = false;
             alignOnly = true;
             stayOnSpot = onSpot;
-            BeginTurn(degrees, onSpot);
+            if (onSpot || !LookRound(degrees)) BeginTurn(degrees, onSpot);
             return true;
         }
 
@@ -381,7 +383,7 @@ namespace PersonalAI.Character
             if (!halting)
             {
                 var forward = motor.transform.forward;
-                if (Arriving && travel - covered < HaltDistance && Clear(Position, ResolvedTarget)) stopPoint = ResolvedTarget;
+                if (Arriving && travel - covered < HaltDistance && (plan != null ? ArcClear() : Clear(Position, ResolvedTarget))) stopPoint = ResolvedTarget;
                 else if (walking && step == null && ChooseHalt(out float length) != null) stopPoint = Position + forward * length;
                 else return false;
             }
@@ -432,6 +434,7 @@ namespace PersonalAI.Character
             if (turn.enabled) turn.Cancel();
             stopDistance = 0f;
             step = null;
+            EndPlan();
             if (walking || walkTurn.enabled && !walkTurn.Complete)
             {
                 walkTurn.Cancel();
@@ -497,6 +500,7 @@ namespace PersonalAI.Character
             walking = false;
             upcoming = null;
             step = null;
+            EndPlan();
             blocked = 0f;
             turnStart = new Pose(Position, motor.transform.rotation);
             turnPath = chosen.path;
@@ -505,8 +509,9 @@ namespace PersonalAI.Character
             State = MoveState.Turning;
         }
 
-        private void BeginStep(WalkTurnSet.Step chosen, float length)
+        private void BeginStep(WalkTurnSet.Step chosen, float length, float rate = 1f)
         {
+            EndPlan();
             walking = false;
             upcoming = null;
             step = chosen;
@@ -514,7 +519,7 @@ namespace PersonalAI.Character
             travel = Mathf.Clamp(length, chosen.shortest, chosen.longest);
             covered = 0f;
             blocked = 0f;
-            walkTurn.Begin(chosen, travel);
+            walkTurn.Begin(chosen, travel, rate);
             State = MoveState.Moving;
         }
 
@@ -547,7 +552,9 @@ namespace PersonalAI.Character
             length = 0f;
             float best = float.PositiveInfinity;
             var direction = Vector3.ProjectOnPlane(ResolvedTarget - Position, Vector3.up);
-            if (!walkTurn.InLoop || Vector3.Angle(motor.transform.forward, direction) > 45f) return null;
+            // Turning in the end takes longer steps than coming straight.
+            float turning = Curved && RequestedHeading.HasValue ? Vector3.Angle(Quaternion.Euler(0f, RequestedHeading.Value, 0f) * Vector3.forward, direction) / TurnPerMetre : 0f;
+            if (!walkTurn.InLoop || Vector3.Angle(motor.transform.forward, direction) > (Curved ? CurveAngle : 45f)) return null;
             foreach (var option in walkTurn.Steps)
             {
                 if (option.walkIn < 0f || !walkTurn.Supports(option)) continue;
@@ -555,7 +562,7 @@ namespace PersonalAI.Character
                 float needed = remaining - walkTurn.Distance(option);
                 for (int i = 0; i < 2; i++, needed -= walkTurn.Stride, now = false)
                 {
-                    float cost = Mathf.Abs(Mathf.Log(needed / option.natural));
+                    float cost = Mathf.Abs(Mathf.Log(needed / option.natural)) + Mathf.Max(0f, turning - needed) * 2f;
                     if (needed < option.shortest || needed > option.longest || cost >= best) continue;
                     best = cost;
                     chosen = now ? option : null;
@@ -644,6 +651,7 @@ namespace PersonalAI.Character
                 walking = walkTurn.enabled && walkTurn.Complete && walkTurn.Continues;
                 if (walkTurn.enabled && !walking) return;
                 walkTurn.Cancel();
+                EndPlan();
                 if (alignOnly) Stop(MoveState.Arrived);
                 else if (!PlanRoute())
                     Fail("Unreachable");
@@ -686,6 +694,7 @@ namespace PersonalAI.Character
                 Stop(MoveState.Arrived);
                 return;
             }
+            if (!walking && SetOff(remaining)) return;
             if (Shuffle()) return;
             if (Depart()) return;
             float angle = Vector3.SignedAngle(motor.transform.forward, direction, Vector3.up);
@@ -719,6 +728,7 @@ namespace PersonalAI.Character
         {
             bool arrived = Arriving;
             step = null;
+            EndPlan();
             if (halting)
             {
                 halting = false;
@@ -757,6 +767,11 @@ namespace PersonalAI.Character
         private void OnAnimatorMove()
         {
             if (Time.deltaTime <= 0f) return;
+            if (plan != null)
+            {
+                FollowPlan();
+                return;
+            }
             if (halting)
             {
                 FollowHalt();
@@ -820,9 +835,13 @@ namespace PersonalAI.Character
             }
             else if (ChooseStop(remaining, out float length) is WalkTurnSet.Step last)
             {
-                BeginStep(last, length);
-                FollowStep();
-                return;
+                if (!Curved) BeginStep(last, length);
+                if (!Curved || Arrive(last, remaining))
+                {
+                    if (plan != null) FollowPlan();
+                    else FollowStep();
+                    return;
+                }
             }
             float desired = Mathf.Min(speed, Mathf.Sqrt(2f * acceleration * remaining));
             desired *= Mathf.Lerp(1f, 0.45f, Mathf.Abs(angle) / 65f);
@@ -999,6 +1018,7 @@ namespace PersonalAI.Character
             if (animator) animator.speed = 1f;
             walking = halting = false;
             step = null;
+            EndPlan();
             stopDistance = 0f;
             Speed = 0f;
             if (Active) Finish(MoveState.Cancelled);

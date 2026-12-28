@@ -25,6 +25,25 @@ namespace PersonalAI.Character
             public float shortest;
             public float natural;
             public float longest;
+            // In the order of time, both feet together. Empty in sets that only walk straight.
+            public Contact[] contacts = Array.Empty<Contact>();
+        }
+
+        // While a foot stands on the floor. Places are metres along the clip, for its shortest and its longest walk.
+        [Serializable]
+        public struct Contact
+        {
+            public bool left;
+            // Seconds.
+            public float from, to;
+            // When the foot has come down so far that it may only roll, before that.
+            public float low;
+            // How far the body has come when the foot carries it.
+            public float bodyShort, bodyLong;
+            // How far it has come when the foot lands and when it leaves the floor.
+            public Vector2 landing, leaving;
+            // The ball of the foot: to the right, and ahead.
+            public float side, aheadShort, aheadLong;
         }
 
         // A small curved turn of two or three steps. It covers every angle in its range, and can shrink to the spot.

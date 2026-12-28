@@ -264,6 +264,36 @@ namespace PersonalAI.Character
             return Vector3.Distance(position, points[next]) < 1f && Vector3.Dot(position - points[next], way) > 0f;
         }
 
+        // The place this far along the route, and how much of the route follows.
+        public Vector3 Ahead(Vector3 position, float distance, out float rest) => Ahead(position, distance, out rest, out _);
+
+        // Kei goes to a place this far along the route by a way of her own. The points before it are done.
+        public void Join(Vector3 position, float distance)
+        {
+            Ahead(position, distance, out _, out int point);
+            next = point;
+        }
+
+        private Vector3 Ahead(Vector3 position, float distance, out float rest, out int point)
+        {
+            var from = position;
+            var found = position;
+            rest = -distance;
+            point = next;
+            for (int i = next; i < points.Count; i++)
+            {
+                float length = Vector3.Distance(from, points[i]);
+                if (rest < 0f)
+                {
+                    found = Vector3.MoveTowards(from, points[i], -rest);
+                    point = i;
+                }
+                rest += length;
+                from = points[i];
+            }
+            return found;
+        }
+
         public Vector3 LookAhead(Vector3 position, out float remaining)
         {
             while (next < points.Count - 1 && (Vector3.Distance(position, points[next]) < 0.22f || leaving && Passed(position)) &&

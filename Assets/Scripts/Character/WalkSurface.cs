@@ -21,7 +21,56 @@ namespace PersonalAI.Character
         // Raised after the walkable area changes, so planned routes can be checked again.
         public static event System.Action Changed;
 
-        private void OnEnable() => Build();
+        private static readonly List<WalkSurface> rooms = new List<WalkSurface>();
+
+        private void OnEnable()
+        {
+            rooms.Add(this);
+            Build();
+        }
+
+        // Furniture on the floor, seen from above.
+        private readonly struct Block
+        {
+            private readonly Vector2 middle, right, forward;
+            private readonly float width, depth, reach;
+
+            public Block(BoxCollider box)
+            {
+                Vector2 Flat(Vector3 v) => new Vector2(v.x, v.z);
+                var place = box.transform;
+                middle = Flat(place.TransformPoint(box.center));
+                right = Flat(place.right).normalized;
+                forward = Flat(place.forward).normalized;
+                width = box.size.x * 0.5f * Mathf.Abs(place.lossyScale.x);
+                depth = box.size.z * 0.5f * Mathf.Abs(place.lossyScale.z);
+                reach = width + depth;
+            }
+
+            public bool Holds(float x, float z, out Vector2 way)
+            {
+                way = default;
+                x -= middle.x;
+                z -= middle.y;
+                if (x > reach || x < -reach || z > reach || z < -reach) return false;
+                float across = x * right.x + z * right.y, along = x * forward.x + z * forward.y;
+                float outX = width - Mathf.Abs(across), outZ = depth - Mathf.Abs(along);
+                if (outX <= 0f || outZ <= 0f) return false;
+                way = outX < outZ ? right * (outX * Mathf.Sign(across)) : forward * (outZ * Mathf.Sign(along));
+                return true;
+            }
+        }
+
+        private readonly List<Block> blocks = new List<Block>();
+
+        // The shortest way out of the furniture for a place on the floor. Zero when it is free.
+        internal static Vector3 WayOut(Vector3 place)
+        {
+            foreach (var room in rooms)
+                foreach (var block in room.blocks)
+                    if (block.Holds(place.x, place.z, out var way)) return new Vector3(way.x, 0f, way.y);
+            return Vector3.zero;
+        }
 
         // Furniture that appears or disappears while the room is in use.
         public void Add(BoxCollider box)
@@ -47,8 +96,13 @@ namespace PersonalAI.Character
         private void Build()
         {
             var sources = new List<NavMeshBuildSource> { Box(floor, 0) };
+            blocks.Clear();
             foreach (var obstacle in furniture)
-                if (obstacle && obstacle.enabled && obstacle.gameObject.activeInHierarchy) sources.Add(Box(obstacle, 1));
+            {
+                if (!obstacle || !obstacle.enabled || !obstacle.gameObject.activeInHierarchy) continue;
+                sources.Add(Box(obstacle, 1));
+                if (obstacle.bounds.min.y < floor.bounds.max.y + 0.2f) blocks.Add(new Block(obstacle));
+            }
             if (nearAgent < 0) nearAgent = NavMesh.CreateSettings().agentTypeID;
             var bounds = floor.bounds;
             bounds.Expand(Vector3.up * 4f);
@@ -75,7 +129,11 @@ namespace PersonalAI.Character
             };
         }
 
-        private void OnDisable() => Clear();
+        private void OnDisable()
+        {
+            rooms.Remove(this);
+            Clear();
+        }
 
         private void Clear()
         {

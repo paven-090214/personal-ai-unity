@@ -257,7 +257,7 @@ namespace PersonalAI.Actions
             // Walking, sitting down and getting up change what is in reach.
             else if (walker.Active || Busy || motion && motion.Stage != SitStage.Standing && motion.Stage != SitStage.Seated) lookElapsed = 0f;
             else if ((lookElapsed += Time.deltaTime) > LookTime) StopLooking(ActionStatus.Failed, gaze.InReach ? "LookTimeout" : "OutOfReach");
-            else if (sight && !turned && Posture == Posture.Standing && !gaze.CanReach(sight.SightPoint) && Mathf.Abs(gaze.Yaw) > LeastTurn && walker.Turn(gaze.Yaw, true))
+            else if (sight && !turned && Posture == Posture.Standing && !gaze.CanReach(sight.SightPoint) && Mathf.Abs(gaze.Yaw) > LeastTurn && walker.Turn(gaze.Yaw))
             {
                 turning = turned = true;
                 lookCommand = walker.CommandId;
