@@ -31,7 +31,10 @@ namespace PersonalAI.Character
         };
 
         public readonly bool Left;
+        // Whoever reaches far brings the shoulder along: from this share of the arm's length on, up to this many degrees.
+        private const float GivesFrom = 0.7f, LargestGive = 20f;
         public readonly Transform Upper, Lower, Hand;
+        private readonly Transform collar;
         public readonly Fingers Fingers;
         // From shoulder to wrist.
         public readonly float Length;
@@ -54,6 +57,7 @@ namespace PersonalAI.Character
             Lower = Limb.Find(animator, model, names[1]);
             Hand = Limb.Find(animator, model, names[2]);
             if (!Ready) return;
+            collar = Limb.Find(animator, model, left ? HumanBodyBones.LeftShoulder : HumanBodyBones.RightShoulder);
             upper = Vector3.Distance(Upper.position, Lower.position);
             lower = Vector3.Distance(Lower.position, Hand.position);
             Length = upper + lower;
@@ -70,6 +74,16 @@ namespace PersonalAI.Character
             palm = bone.See(frame);
             wrist = frame.See(bone);
             Fingers = new Fingers(joints, frame, left);
+        }
+
+        // Where the shoulder goes for a wrist there, when its collarbone turns about its inner end.
+        public Vector3 Give(Vector3 inner, Vector3 shoulder, Vector3 end)
+        {
+            Vector3 bone = shoulder - inner, way = end - shoulder;
+            float share = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(GivesFrom, 1f, way.magnitude / Length));
+            var axis = Vector3.Cross(bone, way);
+            if (!collar || share <= 0f || axis.sqrMagnitude < 1e-8f) return shoulder;
+            return inner + Quaternion.AngleAxis(Mathf.Min(LargestGive * share, Vector3.Angle(bone, way)), axis) * bone;
         }
 
         // Where the elbow would be between a shoulder and a wrist that are not further apart than the arm is long.
@@ -101,6 +115,12 @@ namespace PersonalAI.Character
         public float Reach(Pose place, Vector3 pole, float share)
         {
             var goal = place.In(wrist);
+            if (collar)
+            {
+                var bone = Upper.position - collar.position;
+                var given = Quaternion.FromToRotation(bone, Give(collar.position, Upper.position, goal.position) - collar.position);
+                collar.rotation = Quaternion.Slerp(Quaternion.identity, given, share) * collar.rotation;
+            }
             float missing = Limb.Solve(Upper, Lower, Hand, goal.position, pole);
             // The forearm takes half of the roll, so the wrist does not twist like a rope.
             var along = (Hand.position - Lower.position).normalized;

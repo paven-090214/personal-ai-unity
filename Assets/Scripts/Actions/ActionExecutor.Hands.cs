@@ -148,7 +148,7 @@ namespace PersonalAI.Actions
             {
                 if (!hands.Ready) return "MotionMissing";
                 // The last movement is still coming to its end.
-                if (!hands.Idle) return null;
+                if (!hands.Idle || !arrived && !hands.Due(reach, walker.ArrivesIn)) return null;
                 handling = type == "place" ? hands.Place(place, reach) : hands.PickUp(thing, reach);
             }
             if (!handling || !arrived || settled) return null;

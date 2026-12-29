@@ -18,15 +18,27 @@ namespace PersonalAI.Character
         private const float HipShare = 0.6f;
         // To keep the balance: the upper body is more than half of the weight, so the hips go back while it leans forward, and the
         // weight stays over the feet. It may come forward a little, as it does when someone reaches for something.
-        private const float HipsBack = 0.11f, KneesBack = 0.3f;
+        private const float HipsBack = 0.08f, KneesBack = 0.3f;
         // Per second, when the goal changes on the way.
         private const float AngleChange = 40f, DownChange = 0.15f;
+        // Seconds she has to stand still before her stance counts, how quickly it is taken over, per second, and how fast she
+        // may still drift meanwhile, in metres per second.
+        private const float StillTime = 0.3f, StanceChange = 1.5f, Drift = 0.02f;
         private Transform body, hips, spine, chest;
+        private SitMotion sitting;
         private readonly Transform[] legs = new Transform[6];
-        // Seen from the hip joints while Kei stands upright.
-        private Vector3 toSpine, toChest;
-        private readonly Vector3[] toShoulder = new Vector3[2];
-        private float hipHeight;
+        private Transform[] arm, collar;
+        // Her upright stance: the hip joints seen from the floor, and the rest seen from them. The rest pose of the model is only a
+        // first guess. The way she really stands has the shoulders some centimetres lower and further forward.
+        private struct Stance
+        {
+            public Vector3 joint, spine, chest, left, right, leftCollar, rightCollar;
+        }
+
+        private Stance stance;
+        private Vector3 stoodAt;
+        private float still;
+        private bool measured;
         private Bend goal;
 
         // The posture in the end, and how much of it is done, from 0 to 1.
@@ -60,11 +72,43 @@ namespace PersonalAI.Character
             legs[5] = Bone(HumanBodyBones.RightFoot);
             var arms = new[] { Bone(HumanBodyBones.LeftUpperArm), Bone(HumanBodyBones.RightUpperArm) };
             if (!hips || !spine || !legs[0] || !legs[3] || !arms[0] || !arms[1]) return;
-            var middle = body.InverseTransformPoint(Joint);
-            hipHeight = middle.y;
-            toSpine = body.InverseTransformPoint(spine.position) - middle;
-            toChest = chest ? body.InverseTransformPoint(chest.position) - middle : toSpine;
-            for (int i = 0; i < 2; i++) toShoulder[i] = body.InverseTransformPoint(arms[i].position) - middle;
+            arm = arms;
+            // A model without collarbones has shoulders that stay where they are.
+            collar = new[] { Bone(HumanBodyBones.LeftShoulder), Bone(HumanBodyBones.RightShoulder) };
+            for (int i = 0; i < 2; i++)
+                if (!collar[i]) collar[i] = arms[i];
+            sitting = GetComponent<SitMotion>();
+            stance = Now;
+        }
+
+        private Stance Now
+        {
+            get
+            {
+                var middle = body.InverseTransformPoint(Joint);
+                Vector3 Seen(Transform bone) => body.InverseTransformPoint(bone.position) - middle;
+                return new Stance { joint = middle, spine = Seen(spine), chest = Seen(chest ? chest : spine), left = Seen(arm[0]), right = Seen(arm[1]),
+                    leftCollar = Seen(collar[0]), rightCollar = Seen(collar[1]) };
+            }
+        }
+
+        // Learns how she stands while nothing bends her. She breathes and shifts her weight, so it is a mean.
+        private void Learn()
+        {
+            bool stands = Vector3.Distance(body.position, stoodAt) < Drift * Time.deltaTime && !(sitting && sitting.Stage != SitStage.Standing);
+            stoodAt = body.position;
+            still = stands ? still + Time.deltaTime : 0f;
+            if (still < StillTime) return;
+            float share = measured ? 1f - Mathf.Exp(-StanceChange * Time.deltaTime) : 1f;
+            measured = true;
+            var now = Now;
+            stance.joint = Vector3.Lerp(stance.joint, now.joint, share);
+            stance.spine = Vector3.Lerp(stance.spine, now.spine, share);
+            stance.chest = Vector3.Lerp(stance.chest, now.chest, share);
+            stance.left = Vector3.Lerp(stance.left, now.left, share);
+            stance.right = Vector3.Lerp(stance.right, now.right, share);
+            stance.leftCollar = Vector3.Lerp(stance.leftCollar, now.leftCollar, share);
+            stance.rightCollar = Vector3.Lerp(stance.rightCollar, now.rightCollar, share);
         }
 
         // Between the two hip joints.
@@ -72,15 +116,19 @@ namespace PersonalAI.Character
 
         private static float Back(Bend bend) => HipsBack * Mathf.Sin(bend.forward * Mathf.Deg2Rad) + KneesBack * bend.down;
 
-        // Where a shoulder of Kei would be if she stood there like this.
-        internal Vector3 Shoulder(Vector3 stand, Quaternion heading, Bend bend, bool left)
+        internal Vector3 Shoulder(Vector3 stand, Quaternion heading, Bend bend, bool left) => Shoulder(stand, heading, bend, left, out _);
+
+        // Where a shoulder of Kei and the inner end of its collarbone would be if she stood there like this.
+        internal Vector3 Shoulder(Vector3 stand, Quaternion heading, Bend bend, bool left, out Vector3 inner)
         {
             float low = bend.forward * HipShare, step = (bend.forward - low) * 0.5f;
-            var at = new Vector3(0f, hipHeight - bend.down, -Back(bend));
-            at += Quaternion.Euler(low, 0f, 0f) * toSpine;
-            at += Quaternion.Euler(0f, bend.turn * 0.5f, 0f) * Quaternion.Euler(low + step, 0f, 0f) * (toChest - toSpine);
-            at += Quaternion.Euler(0f, bend.turn, 0f) * Quaternion.Euler(bend.forward, 0f, 0f) * (toShoulder[left ? 0 : 1] - toChest);
-            return stand + heading * at;
+            var at = stance.joint + new Vector3(0f, -bend.down, -Back(bend));
+            at += Quaternion.Euler(low, 0f, 0f) * stance.spine;
+            at += Quaternion.Euler(0f, bend.turn * 0.5f, 0f) * Quaternion.Euler(low + step, 0f, 0f) * (stance.chest - stance.spine);
+            var upper = heading * Quaternion.Euler(0f, bend.turn, 0f) * Quaternion.Euler(bend.forward, 0f, 0f);
+            at = stand + heading * at;
+            inner = at + upper * ((left ? stance.leftCollar : stance.rightCollar) - stance.chest);
+            return at + upper * ((left ? stance.left : stance.right) - stance.chest);
         }
 
         private void LateUpdate()
@@ -90,7 +138,12 @@ namespace PersonalAI.Character
             goal.forward = Mathf.MoveTowards(goal.forward, Goal.forward, AngleChange * Time.deltaTime);
             goal.turn = Mathf.MoveTowards(goal.turn, Goal.turn, AngleChange * Time.deltaTime);
             goal.down = Mathf.MoveTowards(goal.down, Goal.down, DownChange * Time.deltaTime);
-            if (Share <= 0f || !Ready) return;
+            if (!Ready) return;
+            if (Share <= 0f)
+            {
+                Learn();
+                return;
+            }
             var bend = new Bend { forward = goal.forward * Share, down = goal.down * Share, turn = goal.turn * Share };
             var right = body.right;
             var joint = Joint;

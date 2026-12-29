@@ -13,8 +13,9 @@ namespace PersonalAI.Character
         private const float HalfHand = 0.045f;
         // How far the fingers reach below a hand that points down, and the share of the way from which on it is above the place.
         private const float FingersBelow = 0.09f, StillAbove = 0.5f;
-        // Shares of the way after which the hand has turned the way it takes hold, and the way it puts something down.
-        private const float TurnedBy = 0.85f, LevelBy = 0.75f;
+        // Shares of the way after which the hand has turned the way it takes hold, and how long it turns to put something down. On the
+        // highest way it begins later, so that what hangs from it is above the edge of the table by then.
+        private const float TurnedBy = 0.85f, LevelBy = 0.75f, HungBy = 0.15f;
         // From the palm to the pads of the fingers, and to the knuckles.
         private const float Pads = 0.055f;
         private static readonly Vector3 Knuckles = new Vector3(0f, 0.012f, 0.017f);
@@ -37,6 +38,12 @@ namespace PersonalAI.Character
                 flat.position + fingers * (Pads * Mathf.Abs((flat.rotation * Vector3.up).y));
             return new Pose(pivot + turn * (flat.position - pivot), turn * flat.rotation);
         }
+
+        // The palm as it carries the thing, for one that would lie along it without a slope.
+        public static Pose Loaded(Pose palm, Pose flat, GripKind kind) => palm.In(flat.See(Pose.identity)).In(Sloped(flat, CarriedSlope(kind), kind));
+
+        // How much sooner than the hand gets there it has the slope that it needs.
+        public const float SlopedBy = 1.4f;
 
         // The slope of the hand while it carries the thing. Something held by its edge hangs between the thumb and the fingers.
         public static float CarriedSlope(GripKind kind) => kind == GripKind.Edge ? 25f : 0f;
@@ -80,6 +87,10 @@ namespace PersonalAI.Character
         // How far the fingers are closed meanwhile.
         public static float Closing(GripKind kind, float share) => Mathf.SmoothStep(0f, 1f, kind == GripKind.Round ? share : (share - 0.5f) / 0.5f);
 
+        // How far a hand that has nothing in its way is already on its way at the first bend, how much its line is arched, and from
+        // where something in the hand then comes down: above its place and before it. Metres.
+        private const float Straight = 0.38f, Arch = 0.02f, Descent = 0.045f, Before = 0.04f;
+
         // Where the hand comes from, seen from the place where it arrives.
         public static Vector3 Side(GripKind kind, Pose palm)
         {
@@ -88,22 +99,27 @@ namespace PersonalAI.Character
             return palm.rotation * new Vector3(0f, Clear, -Behind) + Vector3.up * Above;
         }
 
-        // Share: 0 beside the body, 1 at the place.
-        public static Vector3 At(Vector3 near, Pose far, float share, GripKind kind) => At(near, far, far.position + Side(kind, far), Edge + HalfHand * Mathf.Abs((far.rotation * Vector3.right).y), share);
+        // Share: 0 beside the body, 1 at the place. Lift: 0 straight there, 1 up first and then over everything.
+        public static Vector3 At(Vector3 near, Pose far, float share, GripKind kind, float lift) =>
+            At(near, far, far.position + Side(kind, far), Edge + HalfHand * Mathf.Abs((far.rotation * Vector3.right).y), share, lift);
 
         // With empty hands.
-        public static Pose To(Pose near, Pose far, float share, GripKind kind)
+        public static Pose To(Pose near, Pose far, float share, GripKind kind, float lift)
         {
-            var palm = new Pose(At(near.position, far, share, kind), Turn(near, far, share / TurnedBy));
+            var palm = new Pose(At(near.position, far, share, kind, lift), Turn(near, far, share / TurnedBy));
             // The fingers that point down on the way must not touch what the hand is still above.
             float down = Mathf.Max(0f, -(palm.rotation * Vector3.forward).y) - Mathf.Max(0f, -(far.rotation * Vector3.forward).y);
-            palm.position.y += Mathf.Max(0f, down) * FingersBelow * Mathf.SmoothStep(0f, 1f, share / StillAbove);
+            palm.position.y += Mathf.Max(0f, down) * FingersBelow * lift * Mathf.SmoothStep(0f, 1f, share / StillAbove);
             return palm;
         }
 
-        // With a thing in the hand: straight up from its place, and high enough for what hangs below the hand.
-        public static Pose Over(Pose near, Pose far, float share, float hang) =>
-            new Pose(At(near.position, far, far.position + Vector3.up * (Clear + Above + hang * 0.35f), Edge + hang * 0.9f, share), Turn(near, far, share / LevelBy));
+        // With a thing in the hand. With the full lift: straight up from its place, and high enough for what hangs below the hand.
+        public static Pose Over(Pose near, Pose far, float share, float hang, float lift)
+        {
+            var back = Vector3.ClampMagnitude(Vector3.ProjectOnPlane(near.position - far.position, Vector3.up), Before);
+            var before = Vector3.Lerp(Vector3.up * Descent + back, Vector3.up * (Clear + Above + hang * 0.35f), lift);
+            return new Pose(At(near.position, far, far.position + before, Edge + hang * 0.9f, share, lift), Turn(near, far, (share - HungBy * lift) / LevelBy));
+        }
 
         // The palm while something hangs from the hand, seen from the body.
         public static Quaternion Down(float side) => Quaternion.LookRotation(new Vector3(0f, -1f, 0.1f), new Vector3(side, 0f, 0f));
@@ -124,12 +140,39 @@ namespace PersonalAI.Character
 
         private static Quaternion Turn(Pose near, Pose far, float share) => Quaternion.Slerp(near.rotation, far.rotation, Mathf.SmoothStep(0f, 1f, share));
 
-        private static Vector3 At(Vector3 near, Pose far, Vector3 before, float edge, float share)
+        // How long the way of an empty hand is.
+        public static float Length(Vector3 near, Pose far, GripKind kind, float lift)
+        {
+            At(near, far, 1f, kind, lift);
+            return along[Parts];
+        }
+
+        // The share is one of the length of the line, so the hand goes as fast as it is told to, whatever the line looks like.
+        private const int Parts = 16;
+        private static readonly float[] along = new float[Parts + 1];
+
+        private static Vector3 At(Vector3 near, Pose far, Vector3 before, float edge, float share, float lift)
         {
             var beside = near;
             beside.y = Mathf.Max(near.y, far.position.y + edge);
-            float a = share, b = 1f - share;
-            return near * (b * b * b) + beside * (3f * b * b * a) + before * (3f * b * a * a) + far.position * (a * a * a);
+            beside = Vector3.Lerp(Vector3.Lerp(near, before, Straight) + Vector3.up * Arch, beside, lift);
+            var last = near;
+            for (int i = 1; i <= Parts; i++)
+            {
+                var next = Bend(near, beside, before, far.position, i / (float)Parts);
+                along[i] = along[i - 1] + Vector3.Distance(last, next);
+                last = next;
+            }
+            float gone = Mathf.Clamp01(share) * along[Parts];
+            int part = 1;
+            while (part < Parts && along[part] < gone) part++;
+            return Bend(near, beside, before, far.position, (part - 1f + Mathf.InverseLerp(along[part - 1], along[part], gone)) / Parts);
+        }
+
+        private static Vector3 Bend(Vector3 near, Vector3 beside, Vector3 before, Vector3 far, float a)
+        {
+            float b = 1f - a;
+            return near * (b * b * b) + beside * (3f * b * b * a) + before * (3f * b * a * a) + far * (a * a * a);
         }
     }
 }

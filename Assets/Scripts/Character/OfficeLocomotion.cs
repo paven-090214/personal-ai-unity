@@ -282,6 +282,9 @@ namespace PersonalAI.Character
         public bool Settling => approach && Active && (State == MoveState.Stopping ? result == MoveState.Arrived : Arriving) &&
             Vector3.Distance(Position, ResolvedTarget) < SettleDistance && Mathf.Abs(HeadingLeft) <= ApproachTolerance;
 
+        // Seconds until she stands there. Zero when that is not known.
+        public float ArrivesIn => Settling && walkTurn.enabled ? walkTurn.EndsIn : 0f;
+
         private bool Go(Vector3 target, float? heading, bool close)
         {
             if (!Available) return false;
@@ -1057,6 +1060,8 @@ namespace PersonalAI.Character
 
         private void FollowClip()
         {
+            // She has arrived, and the hands took over in this very frame.
+            if (motor.Held) return;
             var step = Vector3.ProjectOnPlane(animator.deltaPosition, Vector3.up);
             // The arc was checked before it began. Furniture may still have moved since.
             float reach = Reach(Position, step.normalized, step.magnitude);

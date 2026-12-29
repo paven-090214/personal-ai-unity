@@ -41,6 +41,7 @@ namespace PersonalAI.Character
         private Transform body;
         private OfficeLocomotion walker;
         private SitMotion sitting;
+        private BodyLean lean;
         private Vrm10Instance vrm;
         // The way the head faces in its own space, and where the eyes were last seen from the body.
         private Quaternion facing;
@@ -77,6 +78,7 @@ namespace PersonalAI.Character
             body = GetComponentInParent<CharacterMotor>().transform;
             walker = GetComponent<OfficeLocomotion>();
             sitting = GetComponent<SitMotion>();
+            lean = GetComponent<BodyLean>();
             vrm = GetComponent<Vrm10Instance>();
             var animator = GetComponent<Animator>();
             if (!head && animator && animator.isHuman)
@@ -212,6 +214,8 @@ namespace PersonalAI.Character
                 bool down = aim.y < 0f;
                 Share(aim.y, down ? eyeRange.z : eyeRange.y, down ? HeadDown : HeadUp, down ? TorsoDown : 0f, out headGoal.y, out torsoGoal.y);
                 headGoal -= pose;
+                // What already bends the back towards something low counts as well.
+                if (lean) torsoGoal.y = Mathf.Min(0f, torsoGoal.y + lean.Angle);
             }
             torsoTurn = Damp(torsoTurn, torsoGoal, ref torsoSpeed, TorsoTime, TorsoSpeed);
             headTurn = Damp(headTurn, headGoal, ref headSpeed, HeadTime, HeadSpeed);

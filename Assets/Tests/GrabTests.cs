@@ -63,7 +63,8 @@ namespace PersonalAI.Tests
                 var leg = Bone(left ? HumanBodyBones.LeftUpperLeg : HumanBodyBones.RightUpperLeg, hips, side * 0.08f, -0.04f);
                 leg = Bone(left ? HumanBodyBones.LeftLowerLeg : HumanBodyBones.RightLowerLeg, leg, 0f, -0.42f, 0.01f);
                 Bone(left ? HumanBodyBones.LeftFoot : HumanBodyBones.RightFoot, leg, 0f, -0.41f, -0.01f);
-                var arm = Bone(left ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm, chest, side * 0.125f, 0.18f);
+                var arm = Bone(left ? HumanBodyBones.LeftShoulder : HumanBodyBones.RightShoulder, chest, side * 0.03f, 0.18f);
+                arm = Bone(left ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm, arm, side * 0.095f, 0f);
                 arm = Bone(left ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm, arm, side * 0.2f, 0f, -0.002f);
                 var hand = Bone(left ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand, arm, side * 0.25f, 0f, 0.002f);
                 if (!TestContext.CurrentContext.Test.Name.StartsWith("Fingers")) continue;
@@ -298,9 +299,10 @@ namespace PersonalAI.Tests
                 {
                     yield return null;
                     if (hands.Stage == HandStage.Reaching) Assert.AreEqual(start.position, thing.Foot.position, "It lies still until it is grasped.");
-                    if (!hands.Moving) { last = thing.Foot.position; before = 0f; continue; }
                     float speed = Vector3.Distance(last, thing.Foot.position) * rate;
                     last = thing.Foot.position;
+                    // Until the hand sets off, it goes as fast as she walks.
+                    if (!hands.Moving) { before = speed; continue; }
                     fastest = Mathf.Max(fastest, speed);
                     sharpest = Mathf.Max(sharpest, Mathf.Abs(speed - before));
                     before = speed;
@@ -523,8 +525,64 @@ namespace PersonalAI.Tests
             }
             Assert.Less(largest["high"], largest["low"] + 0.1f);
             Assert.Less(largest["high"], 12f);
-            Assert.Less(largest["low"], 36f);
+            Assert.Less(largest["low"], 32f);
             Assert.Less(tall - lowest, 0.1f);
+        }
+
+        // The hand only goes up as far as something in its way needs.
+        [UnityTest]
+        public IEnumerator TheHandGoesUpOnlyWhereSomethingIsInItsWay()
+        {
+            AddDesk();
+            yield return null;
+            Thing("cup", Shape.Cup, OnDesk(0f));
+            var before = walker.Position;
+            executor.PickUp("free", "cup");
+            while (executor.Busy && hands.Stage != HandStage.Grasping) yield return null;
+            float free = hands.Uses.Lift;
+            yield return Done();
+            Ended("free", ActionStatus.Succeeded);
+            yield return Settled();
+            Place("back", OnDesk(0f));
+            executor.Place("back", "back");
+            yield return Done();
+            Ended("back", ActionStatus.Succeeded);
+            walker.MoveTo(before);
+            while (walker.Active) yield return null;
+            Box("Rim", new Vector3(0f, DeskHeight + 0.05f, 0.03f), new Vector3(1.6f, 0.1f, 0.01f));
+            Physics.SyncTransforms();
+            executor.PickUp("behind", "cup");
+            while (executor.Busy && hands.Stage != HandStage.Grasping) yield return null;
+            float behind = hands.Uses.Lift;
+            yield return Done();
+            Ended("behind", ActionStatus.Succeeded);
+            Assert.Less(free, 0.6f);
+            Assert.Greater(behind, free + 0.2f);
+        }
+
+        // Whatever the line looks like, the hand is never faster on one part of it than on another.
+        [Test]
+        public void TheHandGoesEvenlyAlongItsWay([Values(0f, 0.5f, 1f)] float lift, [Values(GripKind.Edge, GripKind.Handle, GripKind.Round)] GripKind kind, [Values(0.7f, 0.9f, 1.2f)] float height)
+        {
+            var near = new Vector3(0.17f, 0.8f, 0.04f);
+            var far = new Pose(new Vector3(0.1f, height, 0.4f), Quaternion.Euler(20f, -10f, 0f));
+            const int parts = 20, fine = 50;
+            float length = ReachPath.Length(near, far, kind, lift);
+            Assert.GreaterOrEqual(length, Vector3.Distance(near, far.position) - 0.001f);
+            var last = ReachPath.At(near, far, 0f, kind, lift);
+            Assert.Less(Vector3.Distance(near, last), 0.0001f);
+            for (int i = 1; i <= parts; i++)
+            {
+                float gone = 0f;
+                for (int j = 1; j <= fine; j++)
+                {
+                    var next = ReachPath.At(near, far, (i - 1f + j / (float)fine) / parts, kind, lift);
+                    gone += Vector3.Distance(last, next);
+                    last = next;
+                }
+                Assert.AreEqual(length / parts, gone, length / parts * 0.15f, $"part {i}");
+            }
+            Assert.Less(Vector3.Distance(far.position, last), 0.0001f);
         }
 
         // She may stand closer to a desk than she walks past it, but only to use something there.

@@ -81,6 +81,17 @@ namespace PersonalAI.Character
                 return Elapsed >= landed + LandTime;
             }
         }
+        // Seconds until she stands in Stand again. Zero for a turn that goes on walking.
+        public float EndsIn
+        {
+            get
+            {
+                if (!enabled || Continues) return 0f;
+                var current = animator.IsInTransition(0) && animator.GetNextAnimatorStateInfo(0).shortNameHash == state
+                    ? animator.GetNextAnimatorStateInfo(0) : animator.GetCurrentAnimatorStateInfo(0);
+                return current.shortNameHash == state ? Mathf.Max(0f, 1f - current.normalizedTime) * current.length + BlendTime : 0f;
+            }
+        }
         // Turns can only take over while the walk loop plays on its own.
         public bool InLoop => !animator.IsInTransition(0) && animator.GetCurrentAnimatorStateInfo(0).IsName("Casual");
 
