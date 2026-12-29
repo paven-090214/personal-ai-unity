@@ -15,20 +15,24 @@ namespace PersonalAI.Actions
         private string readId, readName;
         private float pageWaited;
         private bool shutting, watching;
+        // Since the last frame her eyes have been asked to go to the page of the open book, not to where that is going to be.
+        private bool pageShown;
 
         private bool InBook => actionId != null && (type == "read" || type == "turn_page" || type == "close_book");
         // The book that is open before her, or null.
-        public Book Reading => readId != null && Holding ? Holding.GetComponent<Book>() : null;
+        public Book Reading => readId != null && Holding && hands.Reading ? Holding.GetComponent<Book>() : null;
+        // Nobody reads any more, but the book is still being shut. Her hands are not free before that.
+        private bool PuttingAway => readId == null && hands && hands.Reading;
         private Vector3? Page => hands ? hands.ReadingSight : null;
 
         // Opens the book in her hands at its bookmark. It succeeds once her eyes are on the page. She looks at the book from now on,
-        // unless she is told to look at something else while she reads.
+        // unless she is told to look at something else. Before her eyes have been on the page that keeps the action from succeeding.
         public ActionResult Read(string id)
         {
             string refusal = Refusal(id), name = Holding ? Holding.Id : null;
             if (refusal == null)
             {
-                if (!hands) refusal = "MotionMissing";
+                if (!hands || !gaze || !gaze.Ready) refusal = "MotionMissing";
                 else if (Posture != Posture.Sitting) refusal = "NotSitting";
                 else if (!hands.Idle && !hands.Reading) refusal = "Moving";
                 else refusal = hands.OpenBook();
@@ -38,7 +42,7 @@ namespace PersonalAI.Actions
             shutting = stopped = false;
             pageWaited = 0f;
             sight = null;
-            if (gaze) AimEyes();
+            AimEyes();
             if (lookId != null) EndLook(ActionStatus.Cancelled, "Replaced");
             return accepted;
         }
@@ -77,7 +81,6 @@ namespace PersonalAI.Actions
 
         private void FollowBook()
         {
-            if (!gaze) return;
             var page = Page;
             if (page.HasValue)
             {
@@ -86,7 +89,11 @@ namespace PersonalAI.Actions
             }
             else if (watching) gaze.LookAt(null);
             watching = page.HasValue;
+            pageShown = hands && hands.BookStage == BookStage.Open;
         }
+
+        // Whether her eyes are on the page now, and not on something else she was told to look at.
+        private bool OnPage => gaze.Ready && !Watched && pageShown && gaze.OnTarget;
 
         private void UpdateBook()
         {
@@ -96,8 +103,8 @@ namespace PersonalAI.Actions
                 if (type == "read" && !shutting)
                 {
                     if (!hands.Reading) EndBook(ActionStatus.Failed, Lost);
-                    else if (sitting && motion.Stage != SitStage.Seated) shutting = true;
-                    else if (open && (!gaze || !gaze.Ready || gaze.OnTarget))
+                    else if (motion.Stage != SitStage.Seated) shutting = true;
+                    else if (open && OnPage)
                     {
                         readId = actionId;
                         readName = targetId;
@@ -105,7 +112,7 @@ namespace PersonalAI.Actions
                     }
                     else if (open && (pageWaited += Time.deltaTime) > PageTime)
                     {
-                        failure = "OutOfReach";
+                        failure = !gaze.Ready ? "MotionMissing" : Watched ? "LookingAway" : "OutOfReach";
                         shutting = true;
                         hands.ShutBook();
                     }
@@ -114,7 +121,7 @@ namespace PersonalAI.Actions
                 else if (type == "turn_page" && open && !hands.LeafAsked) EndBook(ActionStatus.Succeeded, null);
                 else if (type != "read" && !hands.Reading)
                 {
-                    bool done = type == "close_book" && Holding;
+                    bool done = type == "close_book" && Holding && Lost != "NotReadable";
                     if (done) readId = null;
                     EndBook(done ? ActionStatus.Succeeded : ActionStatus.Failed, done ? null : Lost);
                 }
@@ -127,7 +134,8 @@ namespace PersonalAI.Actions
         }
 
         // Why she had to stop reading.
-        private string Lost => !hands.isActiveAndEnabled ? "Disabled" : !Holding ? "ObjectGone" : lost ?? "NotSitting";
+        private string Lost => !hands.isActiveAndEnabled ? "Disabled" : !Holding ? "ObjectGone" :
+            !Holding.TryGetComponent<Book>(out var book) || !book.Ready ? "NotReadable" : lost ?? failure ?? motion.Failure ?? "NotSitting";
 
         private void EndBook(ActionStatus status, string reason)
         {

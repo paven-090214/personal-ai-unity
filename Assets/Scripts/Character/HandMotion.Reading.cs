@@ -57,6 +57,13 @@ namespace PersonalAI.Character
         private void GoOnReading()
         {
             if (!Reading) return;
+            if (!reader.Lasts)
+            {
+                // It is only a thing in her hand now. She carries that on from where it is.
+                reader.Drop();
+                mend = true;
+                return;
+            }
             // She gets up. Whatever made her do that, the book has to be shut by then.
             if (sitting.Stage != SitStage.Seated) reader.Shut();
             reader.Advance();

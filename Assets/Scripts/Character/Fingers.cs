@@ -80,13 +80,19 @@ namespace PersonalAI.Character
                 int finger = i;
                 if (Has(finger)) work.Enqueue(() => Turn(finger, Close(thing, GripKind.Edge, foot, finger), result));
             }
+            LieThumb(foot, thumb, result);
+            return result;
+        }
+
+        // Only the thumb of such an answer, for a thing that has become thicker or thinner meanwhile.
+        public void LieThumb(Pose foot, Pose thumb, Quaternion[] result)
+        {
             if (Has(0)) work.Enqueue(() =>
             {
                 var place = foot.In(thumb);
                 var away = place.rotation * Vector3.up;
                 Thumb(place.position + away * ThumbThick[2], away, result);
             });
-            return result;
         }
 
         // A flat hand that strokes over something, a little bent.

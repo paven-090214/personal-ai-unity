@@ -309,6 +309,7 @@ namespace PersonalAI.Diagnostics
                     "HandsFull" => "집을 수 없음 · 이미 들고 있음",
                     "NotStanding" => "할 수 없음 · 먼저 일어나기",
                     "NotSitting" => "읽을 수 없음 · 먼저 앉기",
+                    "LookingAway" => "책을 덮음 · 다른 곳을 보고 있었음",
                     "NotReadable" => "읽을 수 없음 · 펼칠 수 없는 물건",
                     "LastPage" => "넘길 수 없음 · 마지막 장",
                     "Reading" => "할 수 없음 · 먼저 책 덮기",

@@ -30,6 +30,8 @@ namespace PersonalAI.Interactions
         private const int Pictures = 4, PageWide = 256, PageHigh = 320;
 
         private Grabbable item;
+        // The model of the shut book, if that was to be seen. It is hidden as long as the pages are drawn.
+        private MeshRenderer solid;
         private Pose fromFoot;
         private float wide, thick, high;
         private Transform drawn;
@@ -56,7 +58,7 @@ namespace PersonalAI.Interactions
         private void Awake()
         {
             item = GetComponent<Grabbable>();
-            var solid = GetComponent<MeshRenderer>();
+            solid = GetComponent<MeshRenderer>();
             if (!cover && solid) cover = solid.sharedMaterial;
             if (!binding || !cover) return;
             var foot = item.Foot;
@@ -84,17 +86,39 @@ namespace PersonalAI.Interactions
                 renderer.shadowCastingMode = solid.shadowCastingMode;
                 renderer.receiveShadows = solid.receiveShadows;
                 renderer.renderingLayerMask = solid.renderingLayerMask;
-                solid.enabled = false;
+                if (!solid.enabled) solid = null;
             }
             // Nothing has moved it yet, and it may not know how to move by itself so early.
             var size = transform.lossyScale;
             drawn.localScale = new Vector3(1f / size.x, 1f / size.y, 1f / size.z);
+            drawn.gameObject.SetActive(false);
+        }
+
+        // Only while this is on does it look like a book that opens. It is shut then, whatever it was before.
+        private void OnEnable()
+        {
+            if (!drawn) return;
             drawn.SetPositionAndRotation(binding.position, binding.rotation);
+            Open = 0f;
             Draw(0f, -1f);
+            Swap(true);
+        }
+
+        private void OnDisable()
+        {
+            Open = 0f;
+            Swap(false);
+        }
+
+        private void Swap(bool opens)
+        {
+            if (drawn) drawn.gameObject.SetActive(opens);
+            if (solid) solid.enabled = !opens;
         }
 
         private void OnDestroy()
         {
+            if (drawn) Destroy(drawn.gameObject);
             if (mesh) Destroy(mesh);
             if (paper) Destroy(paper);
             if (print) Destroy(print);

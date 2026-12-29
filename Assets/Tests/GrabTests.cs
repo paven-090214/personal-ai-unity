@@ -82,6 +82,7 @@ namespace PersonalAI.Tests
                     }
                 }
             }
+            if (NeedsEyes) AddEyes(model, pose, chest, hips);
             hands = model.AddComponent<HandMotion>();
             lean = model.GetComponent<BodyLean>();
             motor = actor.GetComponent<CharacterMotor>();
@@ -1335,7 +1336,11 @@ namespace PersonalAI.Tests
     public sealed class StillBody : MonoBehaviour
     {
         private readonly List<(Transform bone, Vector3 place, Quaternion turn)> bones = new List<(Transform, Vector3, Quaternion)>();
+        // Bones with another pose on a seat, and how much of that she has now.
+        private readonly List<(Transform bone, Vector3 place, Quaternion turn)> seated = new List<(Transform, Vector3, Quaternion)>();
+        private float share;
         public void Keep(Transform bone) => bones.Add((bone, bone.localPosition, bone.localRotation));
+        public void Sits(Transform bone, Vector3 place, Quaternion turn) => seated.Add((bone, place, turn));
 
         private void LateUpdate()
         {
@@ -1343,6 +1348,14 @@ namespace PersonalAI.Tests
             {
                 bone.localPosition = place;
                 bone.localRotation = turn;
+            }
+            if (seated.Count == 0) return;
+            var stage = GetComponent<SitMotion>().Stage;
+            share = Mathf.MoveTowards(share, stage == SitStage.SittingDown || stage == SitStage.Seated ? 1f : 0f, Time.deltaTime);
+            foreach (var (bone, place, turn) in seated)
+            {
+                bone.localPosition = Vector3.Lerp(bone.localPosition, place, share);
+                bone.localRotation = Quaternion.Slerp(bone.localRotation, turn, share);
             }
         }
     }

@@ -114,6 +114,8 @@ namespace PersonalAI.Character
         private float readFor;
         // The open book as it was held last while she sat, seen from the body, and the book in this frame.
         private Pose raised, flat, spine, low;
+        // The hips and a shoulder at that time, seen from the body.
+        private Vector3 satHip, satShoulder;
         // The shut book in this frame, and the hand that carries it.
         private Pose foot;
         private Held carried;
@@ -123,6 +125,8 @@ namespace PersonalAI.Character
         // The book has been turned on the lap. From now on it is held by the edge that lies at her side then.
         public bool Turned { get; private set; }
         public bool LeafAsked => leafAsked;
+        // The thing is still a book that opens.
+        public bool Lasts => book && book.Ready;
 
         public BookHands(Arm left, Arm right, Transform body, Transform[] legs, float thigh)
         {
@@ -192,6 +196,14 @@ namespace PersonalAI.Character
             if (leftSide) return;
             side.front = On(new Slab(0f, sign * w, book.Thickness(true), h), w, book.Thickness(true), OutsideCover, BelowLeaf, Upwards, SlopeLeaf);
             side.leaf = On(new Slab(0f, -sign * w, 0.0006f, h), 0f, 0.0006f, OutsideLeaf, BelowLeaf, Upwards, SlopeLeaf);
+        }
+
+        // After a leaf there are more pages under one thumb and fewer under the other. The fingers lie under the covers and stay.
+        private void FitThumb(Side side)
+        {
+            float w = book.Size.x, sign = side.arm.Side;
+            side.arm.Fingers.LieThumb(Palm(sign, w, OutsideOpen, Below, Upwards, SlopeOpen).See(Pose.identity),
+                Thumb(sign, w, book.Thickness(side.arm.Left), OutsideOpen, Below, Upwards), side.half);
         }
 
         // The palm that holds a flat thing by its edge, with the fingers under it. Seen from its foot, with the edge at that distance on
@@ -439,6 +451,8 @@ namespace PersonalAI.Character
             }
             turning = -1f;
             book.Next();
+            FitThumb(left);
+            FitThumb(right);
             readFor = 0f;
             for (float t = 0f; t < HoldTime * 0.7f; t += Time.deltaTime) yield return 0f;
         }
@@ -519,9 +533,20 @@ namespace PersonalAI.Character
             {
                 raised = here.See(Raise());
                 flat = here.See(Flat());
+                satHip = Seen(Hip);
+                satShoulder = Seen(other.arm.Upper.position);
             }
             low = book.Shut(foot);
             Pose level = here.In(flat), high = here.In(raised);
+            if (!seated)
+            {
+                // She gets up with the book in her hands. It goes along with her shoulders, or her arms would be too short for it, and
+                // while she bows for that it does not go down into her legs.
+                Vector3 hip = Seen(Hip) - satHip, shoulder = Seen(other.arm.Upper.position) - satShoulder;
+                var along = body.rotation * new Vector3(0f, Mathf.Max(hip.y, shoulder.y), shoulder.z);
+                level.position += along;
+                high.position += along;
+            }
             spine = new Pose(Vector3.Lerp(Vector3.Lerp(low.position, level.position, lift), high.position, raise),
                 Quaternion.Slerp(Quaternion.Slerp(low.rotation, level.rotation, lift), high.rotation, raise));
             // Shut, its middle is before her, and open, its spine.
@@ -531,10 +556,13 @@ namespace PersonalAI.Character
             Move(right);
         }
 
+        private Vector3 Hip => (legs[0].position + legs[2].position) * 0.5f;
+        private Vector3 Seen(Vector3 point) => Quaternion.Inverse(body.rotation) * (point - body.position);
+
         // The way along the thighs to where the shut book can be turned.
         private Vector3 Push()
         {
-            Vector3 hip = (legs[0].position + legs[2].position) * 0.5f, knee = (legs[1].position + legs[3].position) * 0.5f;
+            Vector3 hip = Hip, knee = (legs[1].position + legs[3].position) * 0.5f;
             var along = Vector3.ProjectOnPlane(knee - hip, body.right);
             float corner = new Vector2(book.Size.x, book.Size.z).magnitude * 0.5f, now = Vector3.Dot(foot.position - hip, along.normalized);
             return along.normalized * Mathf.Max(0f, Mathf.Min(corner + Room, along.magnitude * Furthest) - now);
@@ -543,7 +571,7 @@ namespace PersonalAI.Character
         // The open book on the thighs.
         private Pose Raise()
         {
-            Vector3 hip = (legs[0].position + legs[2].position) * 0.5f, knee = (legs[1].position + legs[3].position) * 0.5f;
+            Vector3 hip = Hip, knee = (legs[1].position + legs[3].position) * 0.5f;
             var up = Vector3.Cross((knee - hip).normalized, body.right).normalized;
             var rest = Vector3.Lerp(hip, knee, RestAt) + up * (thigh + OffLap);
             float angle = Raised * Mathf.Deg2Rad;
