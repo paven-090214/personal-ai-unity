@@ -471,6 +471,7 @@ namespace PersonalAI.Character
         {
             if (Stage == HandStage.Free || Time.deltaTime <= 0f) return;
             if (!released && Stage != HandStage.Reaching && !(item && item.isActiveAndEnabled)) Lose();
+            Arm.Rests(sitting, left, right);
             GoOnReading();
             var clip = Clip();
             bool seated = sitting && (sitting.Stage == SitStage.SittingDown || sitting.Stage == SitStage.Seated ||

@@ -42,6 +42,13 @@ namespace PersonalAI.Character
         private readonly Pose palm, wrist;
         private readonly float upper, lower;
 
+        // The armrest on this side of the seat, or null. The elbow goes round it.
+        public Rail? Beside { get; set; }
+        // The sleeve round the elbow. How far the elbow turns out of the way, in steps and at most, and how fast, in degrees. So many metres deep a sleeve
+        // only rubs.
+        private const float Sleeve = 0.045f, AwayStep = 6f, LargestAway = 90f, AwaySpeed = 260f, Rub = 0.004f;
+        private float away;
+
         public bool Ready => Upper && Lower && Hand;
         public float Side => Left ? -1f : 1f;
         public Pose Palm => new Pose(Hand.position, Hand.rotation).In(palm);
@@ -110,6 +117,77 @@ namespace PersonalAI.Character
             return -Side * Vector3.SignedAngle(Vector3.ProjectOnPlane(-pole, forearm), Vector3.ProjectOnPlane(thumb, forearm), forearm);
         }
 
+        // A solid armrest, seen from the seat.
+        public struct Rail
+        {
+            public Pose seat;
+            public Vector3 low, high;
+
+            public Rail(Pose seat, SeatSpace space, float height, bool left)
+            {
+                this.seat = seat;
+                float inner = left ? -space.left : space.right, outer = inner + (left ? -space.armWidth : space.armWidth);
+                low = new Vector3(Mathf.Min(inner, outer), height, -space.armBack);
+                high = new Vector3(Mathf.Max(inner, outer), height + space.armHeight, space.armFront);
+            }
+
+            // Below zero inside.
+            public float Distance(Vector3 point)
+            {
+                point = Quaternion.Inverse(seat.rotation) * (point - seat.position) - (low + high) * 0.5f;
+                var half = (high - low) * 0.5f;
+                var off = new Vector3(Mathf.Abs(point.x) - half.x, Mathf.Abs(point.y) - half.y, Mathf.Abs(point.z) - half.z);
+                return Mathf.Min(Mathf.Max(off.x, off.y, off.z), 0f) + Vector3.Max(off, Vector3.zero).magnitude;
+            }
+        }
+
+        // The armrests of what she sits on, for both arms. None while she stands.
+        public static void Rests(SitMotion sitting, Arm left, Arm right)
+        {
+            bool there = sitting && sitting.Stage != SitStage.Standing && sitting.Stage != SitStage.Recovering && sitting.Space.armHeight > 0f;
+            left.Beside = there ? new Rail(sitting.SeatPose, sitting.Space, sitting.SeatHeight, true) : (Rail?)null;
+            right.Beside = there ? new Rail(sitting.SeatPose, sitting.Space, sitting.SeatHeight, false) : (Rail?)null;
+        }
+
+        // How far the sleeve is from the armrest with the elbow there. Below zero it goes through it.
+        public float Gap(Rail rail, Vector3 shoulder, Vector3 elbow, Vector3 end)
+        {
+            float least = float.PositiveInfinity;
+            for (int i = 1; i <= 5; i++)
+                least = Mathf.Min(least, rail.Distance(Vector3.Lerp(shoulder, elbow, i / 5f)), rail.Distance(Vector3.Lerp(elbow, end, i / 6f)));
+            return least - Sleeve;
+        }
+
+        // Turns the elbow round the line from the shoulder to the hand, no further than it has to, until the sleeve passes the armrest.
+        private Vector3 Past(Vector3 end, Vector3 pole)
+        {
+            float wanted = 0f;
+            var way = end - Upper.position;
+            if (Beside is Rail rail && way.sqrMagnitude > 1e-6f)
+            {
+                var hand = Upper.position + Vector3.ClampMagnitude(way, Length * 0.999f);
+                float most = float.NegativeInfinity;
+                void Try(float turn)
+                {
+                    if (most >= -Rub) return;
+                    float gap = Mathf.Min(0f, Gap(rail, Upper.position, Elbow(Upper.position, hand, Quaternion.AngleAxis(turn, way) * pole), hand));
+                    if (gap <= most + 0.0005f) return;
+                    most = gap;
+                    wanted = turn;
+                }
+                // Over the armrest or inside it: the side on which it already is comes first, because the way to the other one leads through it.
+                bool settled = Mathf.Abs(away) > AwayStep;
+                for (float turn = 0f; turn <= LargestAway; turn += AwayStep)
+                {
+                    Try(away < 0f ? -turn : turn);
+                    if (!settled) Try(away < 0f ? turn : -turn);
+                }
+                for (float turn = AwayStep; settled && turn <= LargestAway; turn += AwayStep) Try(away < 0f ? turn : -turn);
+            }
+            away = Mathf.MoveTowards(away, wanted, AwaySpeed * Time.deltaTime);
+            return Mathf.Abs(away) < 0.01f ? pole : Quaternion.AngleAxis(away, way) * pole;
+        }
+
         // Brings the palm there. The pole says where the elbow goes. With a share below one the arm is still partly
         // the one of the clip. Returns by how many metres it falls short.
         public float Reach(Pose place, Vector3 pole, float share)
@@ -121,6 +199,7 @@ namespace PersonalAI.Character
                 var given = Quaternion.FromToRotation(bone, Give(collar.position, Upper.position, goal.position) - collar.position);
                 collar.rotation = Quaternion.Slerp(Quaternion.identity, given, share) * collar.rotation;
             }
+            pole = Past(goal.position, pole);
             float missing = Limb.Solve(Upper, Lower, Hand, goal.position, pole);
             // The forearm takes half of the roll, so the wrist does not twist like a rope.
             var along = (Hand.position - Lower.position).normalized;

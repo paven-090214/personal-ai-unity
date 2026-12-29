@@ -363,6 +363,24 @@ namespace PersonalAI.Tests
         }
 
         [UnityTest]
+        public IEnumerator TellsWhenHerEyesAreTakenAway([Values] bool onTarget)
+        {
+            yield return null;
+            Around("side", 40f);
+            executor.LookAt("a", "side");
+            if (onTarget) yield return Looked();
+            Object.Destroy(gaze);
+            yield return Wait(0.3f);
+            var told = onTarget ? interruptions : outcomes;
+            Assert.AreEqual("MotionMissing", told.Single().Reason);
+            Assert.AreEqual(ActionStatus.Failed, told.Single().Status);
+            Assert.IsNull(executor.LookTarget);
+            Assert.IsNull(executor.LookingAt);
+            Assert.AreEqual(LookState.Ahead, executor.LookState);
+            Assert.AreEqual("MotionMissing", executor.LookAt("b", "side").Reason);
+        }
+
+        [UnityTest]
         public IEnumerator TellsWhenTheObjectIsGone()
         {
             yield return null;

@@ -95,6 +95,44 @@ namespace PersonalAI.Character
             });
         }
 
+        // Bent fingers whose tips touch a plane: the first two, and the others with another plane. The pad of the thumb goes to a point.
+        // Everything is seen from the palm, and a plane is a place on it with Y away from it.
+        public Quaternion[] Tap(Pose first, Pose rest, Pose thumb, Vector2 bent)
+        {
+            var result = new Quaternion[15];
+            Copy(result);
+            for (int finger = 1; finger < 5; finger++)
+            {
+                if (!Has(finger)) continue;
+                var plane = finger < 3 ? first : rest;
+                var up = plane.rotation * Vector3.up;
+                float least = -25f, most = LargestBase;
+                for (int i = 0; i < 14; i++)
+                {
+                    float middle = (least + most) * 0.5f;
+                    Lay(finger, new Vector3(middle, bent.x, bent.y));
+                    if (Vector3.Dot(line[3] - plane.position, up) > Thick[2]) least = middle;
+                    else most = middle;
+                }
+                Turn(finger, new Vector3(least, bent.x, bent.y), result);
+            }
+            if (Has(0))
+            {
+                var away = thumb.rotation * Vector3.up;
+                Thumb(thumb.position + away * ThumbThick[2], away, result);
+            }
+            return result;
+        }
+
+        // How far the tip of a finger is above a plane in the world now. Null without finger bones.
+        public float? Above(int finger, Pose plane)
+        {
+            if (!Has(finger)) return null;
+            int last = finger * 3 + 2;
+            var tip = joints[last].position + joints[last].rotation * Quaternion.Inverse(turned[last]) * part[last] * (finger == 0 ? Pad : 1f);
+            return Vector3.Dot(tip - plane.position, plane.rotation * Vector3.up) - (finger == 0 ? ThumbThick : Thick)[2];
+        }
+
         // A flat hand that strokes over something, a little bent.
         public Quaternion[] Flat()
         {

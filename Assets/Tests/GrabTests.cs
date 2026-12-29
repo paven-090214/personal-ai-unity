@@ -84,6 +84,7 @@ namespace PersonalAI.Tests
             }
             if (NeedsEyes) AddEyes(model, pose, chest, hips);
             hands = model.AddComponent<HandMotion>();
+            desk = NeedsEyes ? model.AddComponent<DeskMotion>() : null;
             lean = model.GetComponent<BodyLean>();
             motor = actor.GetComponent<CharacterMotor>();
             outcomes.Clear();

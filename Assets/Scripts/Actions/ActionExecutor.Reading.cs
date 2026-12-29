@@ -32,7 +32,7 @@ namespace PersonalAI.Actions
             string refusal = Refusal(id), name = Holding ? Holding.Id : null;
             if (refusal == null)
             {
-                if (!hands || !gaze || !gaze.Ready) refusal = "MotionMissing";
+                if (!hands || !Sees) refusal = "MotionMissing";
                 else if (Posture != Posture.Sitting) refusal = "NotSitting";
                 else if (!hands.Idle && !hands.Reading) refusal = "Moving";
                 else refusal = hands.OpenBook();
@@ -79,21 +79,25 @@ namespace PersonalAI.Actions
             if (type == "read") CancelBook();
         }
 
-        private void FollowBook()
+        // Where her eyes are while she reads or uses the computer, when she was not told to look at something else.
+        private Vector3? WorkSight => Page ?? Display;
+
+        private void FollowWork()
         {
-            var page = Page;
-            if (page.HasValue)
+            var work = WorkSight;
+            if (work.HasValue)
             {
-                if (gaze.Target.HasValue) gaze.Follow(page.Value);
-                else gaze.LookAt(page);
+                if (gaze.Target.HasValue) gaze.Follow(work.Value);
+                else gaze.LookAt(work);
             }
             else if (watching) gaze.LookAt(null);
-            watching = page.HasValue;
+            watching = work.HasValue;
             pageShown = hands && hands.BookStage == BookStage.Open;
+            screenShown = !Page.HasValue && desk && desk.Stage == DeskStage.Working;
         }
 
         // Whether her eyes are on the page now, and not on something else she was told to look at.
-        private bool OnPage => gaze.Ready && !Watched && pageShown && gaze.OnTarget;
+        private bool OnPage => Sees && !Watched && pageShown && gaze.OnTarget;
 
         private void UpdateBook()
         {
@@ -112,7 +116,7 @@ namespace PersonalAI.Actions
                     }
                     else if (open && (pageWaited += Time.deltaTime) > PageTime)
                     {
-                        failure = !gaze.Ready ? "MotionMissing" : Watched ? "LookingAway" : "OutOfReach";
+                        failure = !Sees ? "MotionMissing" : Watched ? "LookingAway" : "OutOfReach";
                         shutting = true;
                         hands.ShutBook();
                     }

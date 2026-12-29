@@ -14,6 +14,8 @@ namespace PersonalAI.Interactions
         private const float SideTolerance = 0.02f, LevelTolerance = 0.02f, HeadingTolerance = 3f;
         // Kei's own width on the way, from above the shoes and the wheels of a chair to her chest.
         private const float BodyRadius = 0.2f, BodyBottom = 0.15f, BodyTop = 1.1f;
+        // The same while she sits: up to her shoulders and to her chest. How thick armrests are, and what they stay away from things.
+        private const float SeatedTop = 0.5f, SeatedFront = 0.12f, RailDepth = 0.045f, RailRoom = 0.008f;
         private static readonly List<Seat> seats = new List<Seat>();
         private static readonly Collider[] touched = new Collider[32];
         public static new IReadOnlyList<Seat> All => seats;
@@ -21,10 +23,13 @@ namespace PersonalAI.Interactions
         [SerializeField, Tooltip("Where Kei stands before sitting down and after getting up.")] private Transform approach;
         [SerializeField, Min(0f), Tooltip("Top of the seat above the floor, in metres.")] private float height = 0.45f;
         [SerializeField] private SeatSpace space;
+        [SerializeField, Tooltip("The furniture stands on wheels, so somebody who sits on it can move with it.")] private bool rolls;
         private object user;
 
         public float Height => height;
         public SeatSpace Space => space;
+        public bool Rolls => rolls;
+        public Transform Furniture => transform.parent ? transform.parent : transform;
         // While it is not available, the furniture must stay where it is.
         public SeatState State { get; private set; }
         public Vector3 Place => transform.position;
@@ -75,10 +80,40 @@ namespace PersonalAI.Interactions
             Physics.SyncTransforms();
             int count = Physics.OverlapBoxNonAlloc(center, half, touched, Quaternion.LookRotation(forward, Vector3.up),
                 Physics.AllLayers, QueryTriggerInteraction.Ignore);
-            var furniture = transform.parent ? transform.parent : transform;
+            var furniture = Furniture;
             for (int i = 0; i < count; i++)
                 if (!touched[i].transform.IsChildOf(furniture) && !(sitter && touched[i].transform.IsChildOf(sitter))) return false;
             return true;
+        }
+
+        // Moves the furniture so that the seat is there. Only for whoever sits on it.
+        public void Roll(Pose seat, object by)
+        {
+            if (user != by) return;
+            var furniture = Furniture;
+            var turn = seat.rotation * Quaternion.Inverse(transform.rotation);
+            furniture.rotation = turn * furniture.rotation;
+            furniture.position += seat.position - transform.position;
+        }
+
+        // Whether the armrests and whoever sits between them would touch something if the seat was there. What the legs need is not
+        // looked at, because they go under a table.
+        public bool ClearAt(Pose seat, Transform sitter, Transform but = null)
+        {
+            var furniture = Furniture;
+            bool Free(Vector3 low, Vector3 high)
+            {
+                int count = Physics.OverlapBoxNonAlloc(seat.position + seat.rotation * ((low + high) * 0.5f), (high - low) * 0.5f - Vector3.one * 0.002f, touched, seat.rotation,
+                    Physics.AllLayers, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < count; i++)
+                    if (!touched[i].transform.IsChildOf(furniture) && !(sitter && touched[i].transform.IsChildOf(sitter)) && !(but && touched[i].transform.IsChildOf(but)))
+                        return false;
+                return true;
+            }
+            Physics.SyncTransforms();
+            float wide = Mathf.Max(BodyRadius, space.right + space.armWidth), left = Mathf.Max(BodyRadius, space.left + space.armWidth);
+            if (space.armHeight > 0f && !Free(new Vector3(-left, height + space.armHeight - RailDepth, -space.armBack), new Vector3(wide, height + space.armHeight, space.armFront + RailRoom))) return false;
+            return Free(new Vector3(-BodyRadius, height, -Mathf.Max(space.back, BodyRadius)), new Vector3(BodyRadius, height + SeatedTop, SeatedFront));
         }
 
         // Reserved while somebody is on the way, occupied once they sit.

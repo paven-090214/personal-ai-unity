@@ -81,6 +81,15 @@ namespace PersonalAI.Character
         // Furniture may have come to stand where Kei gets up.
         public bool RoomToStand => WalkRoute.Contains(stand.position);
 
+        // The seat has rolled with Kei on it. Where she gets up stays the same, so it has to roll back before that.
+        internal bool Carry(Pose place)
+        {
+            if (Stage != SitStage.Seated) return false;
+            seat = new Pose(new Vector3(place.position.x, seat.position.y, place.position.z), place.rotation);
+            motor.ApplyPose(seat.position, seat.rotation, this);
+            return true;
+        }
+
         public bool StandUp()
         {
             if (Stage != SitStage.Seated) return false;

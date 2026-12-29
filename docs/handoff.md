@@ -1,6 +1,6 @@
 # 인계: 회전·출발·정지와 배치 영역
 
-> **진행 상태 (2026-12-29):** P0-1의 다리 겹침과 벌림까지 고쳤고 사용자가 영상을 보고 승인했다. 결과는 [done.md](done.md), 방식은 [design.md의 이동과 애니메이션](design.md#이동과-애니메이션)에 있다. 팔·허리·무릎(P0-3의 앞부분)도 2026-12-29에 승인받았다. 영역 배치와 물건 위치 조회도 구현했고, 그때 다시 생긴 제자리 회전과 멈춤을 집기·놓기에서 없앴다. 이것도 2026-12-29에 영상으로 승인받았다. 이어서 책 읽기를 구현했고([design.md 5.9](design.md#59-앉아서-책-읽기)) 영상 승인을 기다린다. 2026-12-30에 `733a90a` 검토에서 나온 상태 처리 결함을 고쳤다. 다음은 책상 앞 의자와 컴퓨터 사용이다.
+> **진행 상태 (2026-12-29):** P0-1의 다리 겹침과 벌림까지 고쳤고 사용자가 영상을 보고 승인했다. 결과는 [done.md](done.md), 방식은 [design.md의 이동과 애니메이션](design.md#이동과-애니메이션)에 있다. 팔·허리·무릎(P0-3의 앞부분)도 2026-12-29에 승인받았다. 영역 배치와 물건 위치 조회도 구현했고, 그때 다시 생긴 제자리 회전과 멈춤을 집기·놓기에서 없앴다. 이것도 2026-12-29에 영상으로 승인받았다. 이어서 책 읽기를 구현했고([design.md 5.9](design.md#59-앉아서-책-읽기)) 영상 승인을 기다린다. 2026-12-30에 `733a90a` 검토에서 나온 상태 처리 결함을 고쳤고, 이어서 책상 앞 의자와 컴퓨터 사용을 구현했다([design.md 5.10](design.md#510-컴퓨터-사용)). 이것도 영상 승인을 기다린다. 다음은 환경 상태 조회다.
 >
 > **지금도 유효한 것은 2절(사용자가 정한 조건), 5절(도구와 백업), 6절(작업 규칙)이다.** 1·3·4절과 아래 두 검토 의견은 끝난 일의 기록이다.
 >
@@ -143,7 +143,10 @@ P0-1을 영상으로 승인받은 뒤 P0-3의 팔·허리·무릎, 영역 배치
 | 마지막 장까지 넘기기 | `bash Private/Tools/bookcheck.sh BookLongCheck_30` |
 | 읽는 중과 넘기는 중에 자리 없애기 | `bash Private/Tools/bookcheck.sh BookLostCheck_60`, 화면은 `run.sh copy GrabPlay.Run BookLostShootMovie_30 300` |
 | 책 읽기 영상 | `run.sh copy GrabPlay.Run BookShootMovie_30 400`, `python Private/Tools/bookfilm.py BookShootMovie_30 <파일> 1` |
-| 자동 시험 (지금 239개) | `bash Private/Tools/test.sh copy <이름>`, 원본은 `orig` |
+| 컴퓨터 사용을 돌리고 발·소매·손의 거리 측정 | `bash Private/Tools/desk.sh DeskRun_60`, 발은 `python Private/Tools/feetdesk.py DeskRun_60`, 팔걸이는 `rails.py` |
+| 의자에서 책 읽기의 팔걸이 측정 | `SEAT=desk_chair_1 bash Private/Tools/desk.sh BookDeskShoot_60`, `python Private/Tools/rails.py BookDeskShoot_60` |
+| 컴퓨터 사용 영상 | `bash Private/Tools/desk.sh DeskShootMovie_30`, `python Private/Tools/deskfilm.py DeskShootMovie_30 <파일>` |
+| 자동 시험 (지금 296개) | `bash Private/Tools/test.sh copy <이름>`, 원본은 `orig` |
 | 전체 회귀 시험 | `bash Private/Tools/full.sh` |
 | 무작위 목적지 60곳씩 걷기 | `bash Private/Tools/roams.sh "1 2 3" [fps]` |
 | 다리 겹침과 발 간격 측정 | `python Private/Tools/legs.py -v <기록>` |
@@ -166,6 +169,7 @@ P0-1을 영상으로 승인받은 뒤 P0-3의 팔·허리·무릎, 영역 배치
 
 - 로컬 씬의 놓을 면은 `desk_top`, `locker_top`, `counter_top`, `fridge_top`, `desk_stack`이다. 면 위의 소품에는 충돌체를 붙였다. 씬은 `GrabScene.Run`으로 만든다.
 - 로컬 씬의 책에는 `BookScene.Run`이 `Book`을 붙인다. 읽기 작업 직전은 `Private/Backup/2026-12-29/before-reading/`, 직후는 `reading/`에 있다.
+- 책상과 컴퓨터는 `DeskScene.Make`가 `OfficeWalk`에 만든다. 작업 직전은 `Private/Backup/2026-12-30/before-desk/`, 직후는 `desk/`에 있다.
 - 영역 작업 직전은 `Private/Backup/2026-12-29/before-areas/`, 영역 작업 직후는 `areas/`, 미리 걸어 보기를 넣은 뒤의 도구는 `foresight/`, 팔 작업 직전은 `before-arms/`, 팔 작업 직후는 `arms/`, 다리 작업 직전은 `before-legs/`, 그 전은 `Private/Backup/2026-12-28/before-turns/`에 있다. 클립, 컨트롤러, 씬, Editor 스크립트, 도구, 위 표의 기록이 들어 있다. 코드는 Git에서 꺼낸다.
 - 캡처 원본은 `Private/Mocap/`이다. 걷다가 180° 도는 자료는 있지만 물러나는 걸음은 없다. 새 자료를 받으려면 출처와 라이선스를 확인하고 사용자에게 먼저 묻는다.
 - `reg.sh`는 전체 기록을 한 바이트씩 비교한다. 회전을 바꾸면 달라지는 것이 정상이다. 직선 보행은 `KeiCasual`과 출발·정지 클립이 그대로인지와 회전이 없는 구간(`near130`~`near320`)으로, 앉기는 앉기 시작한 뒤의 구간으로 비교하도록 바꿔야 한다.

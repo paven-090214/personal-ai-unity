@@ -313,6 +313,40 @@ namespace PersonalAI.Tests
             Assert.IsEmpty(interruptions);
         }
 
+        // The part that turns her eyes is taken away altogether, while she opens the book or while she reads.
+        [UnityTest, Eyes]
+        public IEnumerator EndsWhenHerEyesAreTakenAway([Values] bool whileOpening)
+        {
+            AddDesk();
+            AddSeat();
+            yield return null;
+            var book = Novel("book");
+            yield return SitWithIt("book");
+            executor.Read("read");
+            if (whileOpening) yield return Wait(2f);
+            else yield return Done();
+            Object.Destroy(gaze);
+            yield return Done();
+            if (whileOpening) Ended("read", ActionStatus.Failed, "MotionMissing");
+            else
+            {
+                yield return Wait(1f);
+                Assert.AreSame(book, executor.Reading, "The book stays open.");
+                Assert.AreEqual(ActionStatus.Accepted, executor.TurnPage("leaf").Status);
+                yield return Done();
+                executor.CloseBook("close");
+                yield return Done();
+                Ended("close", ActionStatus.Succeeded);
+            }
+            OnTheLap(book);
+            Assert.AreEqual("MotionMissing", executor.Read("blind").Reason);
+            Assert.AreEqual(LookState.Ahead, executor.LookState);
+            executor.Stand("stand");
+            yield return Done();
+            Ended("stand", ActionStatus.Succeeded);
+            Assert.IsEmpty(interruptions);
+        }
+
         public enum Moment { Opening, Reading, Turning, Closing }
         public enum Trouble { SeatGone, SeatMoved, Disabled }
 
@@ -340,10 +374,19 @@ namespace PersonalAI.Tests
             if (trouble == Trouble.SeatGone) seat.gameObject.SetActive(false);
             else if (trouble == Trouble.SeatMoved) seat.transform.position += Vector3.right * 0.2f;
             else motor.GetComponentInChildren<SitMotion>().enabled = false;
-            float end = Time.time + 20f, farthest = 0f;
+            float end = Time.time + 20f, farthest = 0f, apart = 0f;
             Create("Look").AddComponent<AfterAll>().Done = () =>
             {
-                if (hands.Reading) farthest = Mathf.Max(farthest, FromWrist(book.Item));
+                if (!hands.Reading) return;
+                farthest = Mathf.Max(farthest, FromWrist(book.Item));
+                // Until she begins to shut it, or turns a leaf, each hand has its own half of the open book.
+                if (book.Open < 1f || hands.BookStage != BookStage.Open && hands.BookStage != BookStage.Shutting) return;
+                foreach (bool leftSide in new[] { true, false })
+                {
+                    var half = book.Half(leftSide, 1f);
+                    var wrist = Drawn(book).position + Drawn(book).rotation * (half.position + half.rotation * new Vector3((leftSide ? -1f : 1f) * book.Size.x, 0f, 0f));
+                    apart = Mathf.Max(apart, Vector3.Distance(wrist, bones[leftSide ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand].position));
+                }
             };
             yield return null;
             yield return null;
@@ -355,6 +398,7 @@ namespace PersonalAI.Tests
             }
             yield return Done();
             Assert.Less(farthest, 0.25f, "It does not hang in the air.");
+            Assert.Less(apart, 0.15f, "Both hands have hold of the open book.");
             Assert.AreEqual(Posture.Standing, executor.Posture);
             Assert.AreEqual(SeatState.Available, seat.State);
             Assert.AreEqual(0f, book.Open);

@@ -22,7 +22,12 @@ namespace PersonalAI.Character
 
         private void LateUpdate()
         {
-            if (bones == null || Time.deltaTime <= 0f) return;
+            if (!gaze)
+            {
+                Destroy(this);
+                return;
+            }
+            if (Time.deltaTime <= 0f) return;
             var direction = Vector3.zero;
             for (int i = 0; i < bones.Length; i++) direction += bones[i].rotation * facing[i] * Vector3.forward;
             gaze.Judge(direction.normalized);
