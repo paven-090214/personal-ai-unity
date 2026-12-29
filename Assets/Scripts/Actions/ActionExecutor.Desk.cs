@@ -31,17 +31,7 @@ namespace PersonalAI.Actions
         public ActionResult UseComputer(string id, string computerId)
         {
             var target = Computer.Find(computerId);
-            string refusal = Refusal(id);
-            if (refusal == null)
-            {
-                if (!desk || !desk.Ready || !Sees) refusal = "MotionMissing";
-                else if (!target) refusal = SceneObject.Find(computerId) ? "NotAComputer" : "UnknownObject";
-                else if (Posture != Posture.Sitting) refusal = "NotSitting";
-                else if (desk.Active) refusal = "AlreadyUsing";
-                else if (holdId != null) refusal = "HandsFull";
-                else if (hands && !hands.Idle) refusal = "Moving";
-                else refusal = desk.Begin(target, seat, this);
-            }
+            string refusal = Refusal(id) ?? CannotUse(computerId, target) ?? desk.Begin(target, seat, this);
             if (refusal != null) return new ActionResult(id, "use_computer", computerId, ActionStatus.Rejected, refusal, Posture);
             var accepted = Begin(id, "use_computer", computerId);
             leavingDesk = stopped = false;
@@ -52,10 +42,23 @@ namespace PersonalAI.Actions
             return accepted;
         }
 
+        // Whether the chair gets there is asked apart from this, because it takes longer to find out.
+        private string CannotUse(string computerId, Computer target)
+        {
+            if (!desk || !desk.Ready || !Sees) return "MotionMissing";
+            if (!target) return SceneObject.Find(computerId) ? "NotAComputer" : "UnknownObject";
+            if (Posture != Posture.Sitting) return "NotSitting";
+            if (desk.Active) return "AlreadyUsing";
+            if (holdId != null) return "HandsFull";
+            return hands && !hands.Idle ? "Moving" : null;
+        }
+
+        private string CannotWork() => Using ? null : "NotUsing";
+
         // Hits so many keys.
         public ActionResult Type(string id, int keys)
         {
-            string refusal = Refusal(id) ?? (keys < 1 || keys > MostKeys ? "BadCount" : null) ?? (Using ? null : "NotUsing");
+            string refusal = Refusal(id) ?? (keys < 1 || keys > MostKeys ? "BadCount" : null) ?? CannotWork();
             if (refusal == null && !desk.Type(keys)) refusal = "Moving";
             return Work(id, "type", refusal);
         }
@@ -63,7 +66,7 @@ namespace PersonalAI.Actions
         // Moves the mouse to somewhere else and clicks once.
         public ActionResult ClickMouse(string id)
         {
-            string refusal = Refusal(id) ?? (Using ? null : "NotUsing");
+            string refusal = Refusal(id) ?? CannotWork();
             if (refusal == null && !desk.Click()) refusal = "Moving";
             return Work(id, "click_mouse", refusal);
         }
@@ -71,7 +74,7 @@ namespace PersonalAI.Actions
         // Takes her hands off and rolls back to where she sat down. Only from there she can get up.
         public ActionResult LeaveComputer(string id)
         {
-            string refusal = Refusal(id) ?? (Using ? null : "NotUsing");
+            string refusal = Refusal(id) ?? CannotWork();
             if (refusal == null) desk.Leave();
             return Work(id, "leave_computer", refusal);
         }
@@ -119,7 +122,7 @@ namespace PersonalAI.Actions
             // Something ended it that she was not told to do.
             var result = new ActionResult(useId, "use_computer", useName, ActionStatus.Failed, DeskLost, Posture);
             useId = null;
-            Interrupted?.Invoke(result);
+            Interrupt(result);
         }
 
         // Why she had to stop using it.

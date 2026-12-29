@@ -21,12 +21,28 @@ namespace PersonalAI.Character
         // Turns the book on her lap until she can read it, and opens it. Returns why that is not possible, or null.
         public string OpenBook()
         {
+            string problem = Openable(out var book, out int by, out float wanted);
+            if (problem != null) return problem;
+            readingGrip = by;
+            reader.Begin(book, arm.Left, Mathf.DeltaAngle(-90f * arm.Side - Heading(flat.rotation * Vector3.forward), wanted));
+            return null;
+        }
+
+        // The same without doing it.
+        public string CannotOpenBook() => Openable(out _, out _, out _);
+
+        // By which grip she would hold it, and how it has to lie on her lap.
+        private string Openable(out Book book, out int by, out float wanted)
+        {
+            book = null;
+            by = -1;
+            wanted = 0f;
             if (!Ready || !sitting || sitting.Stage != SitStage.Seated) return "NotSitting";
             if (!Held) return "NotHolding";
-            if (!item.TryGetComponent<Book>(out var book) || !book.Ready || item.Carry != CarryStyle.Hanging) return "NotReadable";
+            if (!item.TryGetComponent(out book) || !book.Ready || item.Carry != CarryStyle.Hanging) return "NotReadable";
             if (Reading) return "AlreadyReading";
-            float wanted = -Heading(book.Binding.rotation * Vector3.forward), least = EdgeTolerance;
-            readingGrip = -1;
+            wanted = -Heading(book.Binding.rotation * Vector3.forward);
+            float least = EdgeTolerance;
             for (int i = 0; i < item.Grips.Count; i++)
             {
                 var way = item.Grips[i];
@@ -34,11 +50,9 @@ namespace PersonalAI.Character
                 float off = Mathf.Abs(Mathf.DeltaAngle(OnLap(way), wanted));
                 if (off >= least) continue;
                 least = off;
-                readingGrip = i;
+                by = i;
             }
-            if (readingGrip < 0) return "NotReadable";
-            reader.Begin(book, arm.Left, Mathf.DeltaAngle(-90f * arm.Side - Heading(flat.rotation * Vector3.forward), wanted));
-            return null;
+            return by < 0 ? "NotReadable" : null;
         }
 
         // How the foot of the book is turned on her lap, seen from the body, when she holds it like that.

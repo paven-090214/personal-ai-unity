@@ -3,6 +3,7 @@ using PersonalAI.Actions;
 using PersonalAI.Character;
 using PersonalAI.Interactions;
 using PersonalAI.Observation;
+using PersonalAI.World;
 using UnityEngine;
 
 namespace PersonalAI.Diagnostics
@@ -34,6 +35,14 @@ namespace PersonalAI.Diagnostics
         private DeskMotion desk;
         private readonly List<Computer> computers = new List<Computer>();
         private string lookProblem;
+        // What an AI is told about the room, as a list that can be read here. It is asked for again after this many seconds.
+        private const float StateTime = 0.5f;
+        private WorldObserver world;
+        private bool showState;
+        private string stateText;
+        private float stateAge;
+        private Vector2 stateScroll;
+        private Rect StateArea => new Rect(Screen.width - 442f, 56f, 430f, Mathf.Min(520f, Screen.height - 68f));
         private const int FaceView = 5;
         private int fixedMask;
         private float fixedSize;
@@ -65,6 +74,7 @@ namespace PersonalAI.Diagnostics
                     else if (!(item is Seat)) sights.Add(item);
                 hands = actor.GetComponent<HandMotion>();
                 desk = actor.GetComponent<DeskMotion>();
+                world = new WorldObserver(actions);
             }
             fixedMask = viewCamera.cullingMask;
             fixedSize = viewCamera.orthographicSize;
@@ -81,6 +91,13 @@ namespace PersonalAI.Diagnostics
         {
             if (result.Type.StartsWith("look")) lookProblem = result.Reason;
             else refusal = result.Reason;
+        }
+
+        private void Update()
+        {
+            if (!showState || (stateAge += Time.unscaledDeltaTime) < StateTime) return;
+            stateAge = 0f;
+            stateText = StateText(world.Look());
         }
 
         private void LateUpdate()
@@ -367,6 +384,40 @@ namespace PersonalAI.Diagnostics
             return actions.Busy && !actor.Active ? "앉는 중" : null;
         }
 
+        private static string StateText(WorldState state)
+        {
+            string Can(List<Affordance> all) => string.Join(", ", all.FindAll(one => one.Possible).ConvertAll(one => one.Type));
+            string Named(string id) => id == null ? "-" : state.Find(id)?.Label ?? id;
+            var kei = state.Character;
+            var text = new System.Text.StringBuilder();
+            text.AppendLine($"상태 {state.Revision} · {kei.Posture}{(kei.Moving ? " · moving" : null)}{(kei.Busy ? " · busy" : null)}");
+            text.AppendLine($"행동 {(kei.Action.HasValue ? kei.Action.Value.Type : "-")} · 자리 {Named(kei.SeatId)} · 든 것 {Named(kei.HoldingId)}");
+            text.AppendLine($"할 수 있는 것: {Can(kei.Affordances)}");
+            foreach (var item in state.Objects)
+            {
+                text.Append($"\n{item.Label} ({item.Kind}) {item.Distance:F1}m");
+                if (item.State != null) text.Append(" · " + item.State);
+                if (item.PlaceId != null) text.Append(" · " + Named(item.PlaceId));
+                if (item.Items != null && item.Items.Count > 0) text.Append(" · " + string.Join(", ", item.Items.ConvertAll(Named)));
+                if (item.On == true) text.Append(" · on");
+                if (item.Open == true) text.Append($" · open {item.Page}/{item.Leaves}");
+                text.Append("\n    " + Can(item.Affordances));
+            }
+            if (state.Ended.Count > 0) text.Append("\n");
+            foreach (var one in state.Ended)
+                text.Append($"\n{one.Result.ActionId} {one.Result.Type} {one.Result.Status} {one.Result.Reason}{(one.Over.HasValue ? " → " + one.Over.Value.Reason : null)}");
+            return text.ToString();
+        }
+
+        private void StatePanel()
+        {
+            GUILayout.BeginArea(StateArea, GUI.skin.box);
+            stateScroll = GUILayout.BeginScrollView(stateScroll);
+            GUILayout.Label(stateText, label);
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+        }
+
         private void OnGUI()
         {
             if (button == null)
@@ -376,6 +427,7 @@ namespace PersonalAI.Diagnostics
                 label = new GUIStyle(GUI.skin.label) { font = font, fontSize = 15 };
             }
             if (showPath) DrawPath();
+            if (showState) StatePanel();
             if (hidden)
             {
                 if (GUI.Button(new Rect(12, 12, 80, 30), "메뉴", button)) hidden = false;
@@ -408,6 +460,11 @@ namespace PersonalAI.Diagnostics
             GUI.enabled = !actor.Active;
             if (GUILayout.Button("시작 위치", button, GUILayout.Height(28))) actor.ResetPreview(origin);
             GUI.enabled = true;
+            if (world != null && GUILayout.Button(showState ? "상태 끄기" : "상태 보기", button, GUILayout.Height(28)))
+            {
+                showState = !showState;
+                stateAge = StateTime;
+            }
             GUILayout.EndHorizontal();
             if (actions && Seat.All.Count > 0) SeatButtons();
             if (hands && Grabbable.All.Count > 0) HandButtons();
@@ -431,7 +488,7 @@ namespace PersonalAI.Diagnostics
             GUILayout.EndArea();
             var input = Event.current;
             if (view == 0 && input.type == EventType.MouseDown && input.button == 0 &&
-                !new Rect(12, 12, 392, PanelHeight).Contains(input.mousePosition) && !observer.Covers(input.mousePosition))
+                !new Rect(12, 12, 392, PanelHeight).Contains(input.mousePosition) && !(showState && StateArea.Contains(input.mousePosition)) && !observer.Covers(input.mousePosition))
             {
                 var pixel = new Vector3(input.mousePosition.x, Screen.height - input.mousePosition.y);
                 if (Physics.Raycast(viewCamera.ScreenPointToRay(pixel), out var hit, 40f, floor))

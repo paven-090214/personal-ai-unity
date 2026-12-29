@@ -29,14 +29,7 @@ namespace PersonalAI.Actions
         // unless she is told to look at something else. Before her eyes have been on the page that keeps the action from succeeding.
         public ActionResult Read(string id)
         {
-            string refusal = Refusal(id), name = Holding ? Holding.Id : null;
-            if (refusal == null)
-            {
-                if (!hands || !Sees) refusal = "MotionMissing";
-                else if (Posture != Posture.Sitting) refusal = "NotSitting";
-                else if (!hands.Idle && !hands.Reading) refusal = "Moving";
-                else refusal = hands.OpenBook();
-            }
+            string refusal = Refusal(id) ?? CannotRead() ?? hands.OpenBook(), name = Holding ? Holding.Id : null;
             if (refusal != null) return new ActionResult(id, "read", name, ActionStatus.Rejected, refusal, Posture);
             var accepted = Begin(id, "read", name);
             shutting = stopped = false;
@@ -47,18 +40,32 @@ namespace PersonalAI.Actions
             return accepted;
         }
 
+        private string CannotRead()
+        {
+            if (!hands || !Sees) return "MotionMissing";
+            if (Posture != Posture.Sitting) return "NotSitting";
+            return !hands.Idle && !hands.Reading ? "Moving" : hands.CannotOpenBook();
+        }
+
         public ActionResult TurnPage(string id)
         {
-            var book = Reading;
-            string refusal = Refusal(id) ?? (!book ? "NotReading" : !book.HasNext ? "LastPage" : null);
+            string refusal = Refusal(id) ?? CannotTurnPage();
             if (refusal == null && !hands.TurnLeaf()) refusal = "Moving";
             return refusal != null ? new ActionResult(id, "turn_page", readName, ActionStatus.Rejected, refusal, Posture) : Begin(id, "turn_page", readName);
         }
 
+        private string CannotTurnPage()
+        {
+            var book = Reading;
+            return !book ? "NotReading" : !book.HasNext ? "LastPage" : null;
+        }
+
+        private string CannotCloseBook() => Reading ? null : "NotReading";
+
         // Shuts it. She keeps it on her lap.
         public ActionResult CloseBook(string id)
         {
-            string refusal = Refusal(id) ?? (!Reading ? "NotReading" : null);
+            string refusal = Refusal(id) ?? CannotCloseBook();
             if (refusal != null) return new ActionResult(id, "close_book", readName, ActionStatus.Rejected, refusal, Posture);
             var accepted = Begin(id, "close_book", readName);
             hands.ShutBook();
@@ -134,7 +141,7 @@ namespace PersonalAI.Actions
             // The book is not open any more although nobody asked for that.
             var over = new ActionResult(readId, "read", readName, ActionStatus.Failed, Lost, Posture);
             readId = null;
-            Interrupted?.Invoke(over);
+            Interrupt(over);
         }
 
         // Why she had to stop reading.

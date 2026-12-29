@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using PersonalAI.Character;
 using PersonalAI.Interactions;
 using UnityEngine;
@@ -43,7 +42,6 @@ namespace PersonalAI.Actions
         private const float PlaceTolerance = 0.035f;
         private const float HeadingTolerance = 3f;
         private const float LevelTolerance = 0.05f;
-        private readonly HashSet<string> known = new HashSet<string>();
         private OfficeLocomotion walker;
         private SitMotion motion;
         private Seat seat;
@@ -135,18 +133,7 @@ namespace PersonalAI.Actions
         public ActionResult Sit(string id, string seatId)
         {
             var target = Seat.Find(seatId);
-            string refusal = Refusal(id);
-            if (refusal == null)
-            {
-                if (Posture != Posture.Standing) refusal = "NotStanding";
-                // A turn just to look at something gives way.
-                else if (walker.Active && !turning || !walker.Available) refusal = "Moving";
-                else if (!target) refusal = "UnknownSeat";
-                else if (target.State != SeatState.Available) refusal = "SeatTaken";
-                else if (!motion || !motion.Ready) refusal = "MotionMissing";
-                else if (!Suits(target)) refusal = "UnsuitableSeat";
-                else if (!target.Clear(transform)) refusal = "SeatBlocked";
-            }
+            string refusal = Refusal(id) ?? CannotSit(target);
             if (refusal != null) return new ActionResult(id, "sit", seatId, ActionStatus.Rejected, refusal, Posture);
             var accepted = Begin(id, "sit", seatId);
             seat = target;
@@ -162,18 +149,34 @@ namespace PersonalAI.Actions
             return accepted;
         }
 
+        private string CannotSit(Seat target)
+        {
+            if (Posture != Posture.Standing) return "NotStanding";
+            // A turn just to look at something gives way.
+            if (walker.Active && !turning || !walker.Available) return "Moving";
+            if (!target) return "UnknownSeat";
+            if (target.State != SeatState.Available) return "SeatTaken";
+            if (!motion || !motion.Ready) return "MotionMissing";
+            if (!Suits(target)) return "UnsuitableSeat";
+            return target.Clear(transform) ? null : "SeatBlocked";
+        }
+
         public ActionResult Stand(string id)
         {
-            string refusal = Refusal(id);
-            if (refusal == null && Posture != Posture.Sitting) refusal = "NotSitting";
-            // Both hands are on the open book.
-            else if (refusal == null && hands && hands.Reading) refusal = "Reading";
-            else if (refusal == null && desk && desk.Active) refusal = "UsingComputer";
-            else if (refusal == null && !(motion.RoomToStand && seat && seat.Clear(transform))) refusal = "NoRoomToStand";
+            string refusal = Refusal(id) ?? CannotStand();
             if (refusal != null) return new ActionResult(id, "stand", null, ActionStatus.Rejected, refusal, Posture);
             var accepted = Begin(id, "stand", seat ? seat.Id : null);
             motion.StandUp();
             return accepted;
+        }
+
+        private string CannotStand()
+        {
+            if (Posture != Posture.Sitting) return "NotSitting";
+            // Both hands are on the open book.
+            if (hands && hands.Reading) return "Reading";
+            if (desk && desk.Active) return "UsingComputer";
+            return motion.RoomToStand && seat && seat.Clear(transform) ? null : "NoRoomToStand";
         }
 
         // Looks at a registered object. It succeeds once the eyes are on it, and Kei keeps looking while she walks or sits.
@@ -181,21 +184,24 @@ namespace PersonalAI.Actions
         public ActionResult LookAt(string id, string objectId)
         {
             var target = SceneObject.Find(objectId);
-            string refusal = Unfit(id);
-            if (refusal == null)
-            {
-                if (!Sees) refusal = "MotionMissing";
-                else if (!target) refusal = "UnknownObject";
-                else if (motion && motion.Stage == SitStage.Seated && !gaze.CanReach(target.SightPoint)) refusal = "OutOfReach";
-            }
+            string refusal = Unfit(id) ?? CannotLook(target);
             if (refusal != null) return new ActionResult(id, "look_at", objectId, ActionStatus.Rejected, refusal, Posture);
             sight = target;
             return BeginLook(id, "look_at", objectId);
         }
 
+        private string CannotLook(SceneObject target)
+        {
+            if (!Sees) return "MotionMissing";
+            if (!target) return "UnknownObject";
+            return motion && motion.Stage == SitStage.Seated && !gaze.CanReach(target.SightPoint) ? "OutOfReach" : null;
+        }
+
+        private string CannotLookAhead() => sight ? null : "NotLooking";
+
         public ActionResult LookAhead(string id)
         {
-            string refusal = Unfit(id) ?? (sight ? null : "NotLooking");
+            string refusal = Unfit(id) ?? CannotLookAhead();
             if (refusal != null) return new ActionResult(id, "look_ahead", null, ActionStatus.Rejected, refusal, Posture);
             sight = null;
             return BeginLook(id, "look_ahead", null);
@@ -213,7 +219,7 @@ namespace PersonalAI.Actions
         {
             var replaced = lookId == null ? (ActionResult?)null :
                 new ActionResult(lookId, lookType, sightName, ActionStatus.Cancelled, "Replaced", Posture);
-            known.Add(id);
+            var accepted = Accept(id, kind, target);
             lookId = sightId = id;
             lookType = kind;
             sightName = target;
@@ -221,8 +227,7 @@ namespace PersonalAI.Actions
             StopTurning();
             turned = false;
             if (!glance) AimEyes();
-            var accepted = new ActionResult(id, kind, target, ActionStatus.Accepted, null, Posture);
-            if (replaced.HasValue) Completed?.Invoke(replaced.Value);
+            if (replaced.HasValue) Finish(replaced.Value);
             return accepted;
         }
 
@@ -231,7 +236,7 @@ namespace PersonalAI.Actions
             var result = new ActionResult(lookId, lookType, sightName, status, reason, Posture);
             lookId = null;
             StopTurning();
-            Completed?.Invoke(result);
+            Finish(result);
         }
 
         // Looks ahead again and reports why, also when the look had already succeeded.
@@ -241,7 +246,7 @@ namespace PersonalAI.Actions
             sight = null;
             if (!glance) AimEyes();
             if (lookId != null) EndLook(status, reason);
-            else if (held) Interrupted?.Invoke(new ActionResult(sightId, "look_at", sightName, ActionStatus.Failed, reason, Posture));
+            else if (held) Interrupt(new ActionResult(sightId, "look_at", sightName, ActionStatus.Failed, reason, Posture));
         }
 
         private void AimEyes()
@@ -334,24 +339,23 @@ namespace PersonalAI.Actions
             if (!isActiveAndEnabled) return "Disabled";
             if (string.IsNullOrEmpty(id)) return "NoActionId";
             // The same request may arrive twice.
-            return known.Contains(id) ? "RepeatedAction" : null;
+            return records.ContainsKey(id) ? "RepeatedAction" : null;
         }
 
         private ActionResult Begin(string id, string kind, string target)
         {
-            known.Add(id);
             actionId = id;
             type = kind;
             targetId = target;
             failure = null;
-            return new ActionResult(id, kind, target, ActionStatus.Accepted, null, Posture);
+            return Accept(id, kind, target);
         }
 
         private void End(ActionStatus status, string reason)
         {
             var result = new ActionResult(actionId, type, targetId, status, reason, Posture);
             actionId = failure = null;
-            Completed?.Invoke(result);
+            Finish(result);
         }
 
         private void LeaveSeat()
@@ -466,7 +470,7 @@ namespace PersonalAI.Actions
                 End(type == "stand" && reason == null ? ActionStatus.Succeeded : ActionStatus.Failed, reason);
                 return;
             }
-            Interrupted?.Invoke(new ActionResult(from, "sit", sitName, ActionStatus.Failed, reason, Posture));
+            Interrupt(new ActionResult(from, "sit", sitName, ActionStatus.Failed, reason, Posture));
         }
 
         private static Vector3 Level(Vector3 position) => new Vector3(position.x, 0f, position.z);

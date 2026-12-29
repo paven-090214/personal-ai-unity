@@ -38,13 +38,7 @@ namespace PersonalAI.Actions
         public ActionResult PickUp(string id, string objectId)
         {
             var target = Grabbable.Find(objectId);
-            string refusal = Refusal(id) ?? Unready();
-            if (refusal == null)
-            {
-                if (holdId != null) refusal = "HandsFull";
-                else if (!target) refusal = SceneObject.Find(objectId) ? "NotGrabbable" : "UnknownObject";
-                else if (target.State != GrabState.Available) refusal = "ObjectTaken";
-            }
+            string refusal = Refusal(id) ?? CannotPickUp(objectId, target);
             if (refusal != null) return new ActionResult(id, "pick_up", objectId, ActionStatus.Rejected, refusal, Posture);
             var accepted = Begin(id, "pick_up", objectId);
             thing = target;
@@ -53,15 +47,19 @@ namespace PersonalAI.Actions
             return accepted;
         }
 
+        private string CannotPickUp(string objectId, Grabbable target)
+        {
+            string unready = Unready();
+            if (unready != null) return unready;
+            if (holdId != null) return "HandsFull";
+            if (!target) return SceneObject.Find(objectId) ? "NotGrabbable" : "UnknownObject";
+            return target.State == GrabState.Available ? null : "ObjectTaken";
+        }
+
         public ActionResult Place(string id, string placeId)
         {
             var target = RestPlace.Find(placeId);
-            string refusal = Refusal(id) ?? Unready();
-            if (refusal == null)
-            {
-                if (!Holding) refusal = "NotHolding";
-                else if (!target) refusal = "UnknownPlace";
-            }
+            string refusal = Refusal(id) ?? CannotPlace(target);
             if (refusal != null) return new ActionResult(id, "place", placeId, ActionStatus.Rejected, refusal, Posture);
             var accepted = Begin(id, "place", placeId);
             thing = Holding;
@@ -69,6 +67,8 @@ namespace PersonalAI.Actions
             Consider();
             return accepted;
         }
+
+        private string CannotPlace(RestPlace target) => Unready() ?? (!Holding ? "NotHolding" : !target ? "UnknownPlace" : null);
 
         private string Unready()
         {
@@ -260,7 +260,7 @@ namespace PersonalAI.Actions
             // Nobody put it down, but it is no longer in her hand.
             var lostHold = new ActionResult(holdId, "pick_up", holdName, ActionStatus.Failed, hands && hands.isActiveAndEnabled ? "ObjectGone" : "Disabled", Posture);
             holdId = null;
-            Interrupted?.Invoke(lostHold);
+            Interrupt(lostHold);
         }
 
         private void EndHands(ActionStatus status, string reason)

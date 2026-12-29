@@ -117,14 +117,7 @@ namespace PersonalAI.Character
         // Rolls to the computer and puts the hands on the keyboard. Returns why that is not possible, or null.
         public string Begin(Computer target, Seat from, object sitter)
         {
-            if (!Ready) return "MotionMissing";
-            if (Active) return "Moving";
-            if (sitting.Stage != SitStage.Seated || !from) return "NotSitting";
-            if (!from.Rolls) return "SeatFixed";
-            foreach (var side in new[] { left, right }) side.key = side.wanted = side.speed = Vector2.zero;
-            var here = new Pose(from.Place, from.transform.rotation);
-            if (target.LegRoom < from.Height + Thigh * 2f) return "UnsuitableSeat";
-            string problem = Find(target, from, here, out var there, out var way);
+            string problem = Check(target, from, out var here, out var there, out var way);
             if (problem != null) return problem;
             seat = from;
             seatedOn = sitter;
@@ -142,6 +135,23 @@ namespace PersonalAI.Character
             Failure = null;
             Stage = DeskStage.Coming;
             return null;
+        }
+
+        // The same without doing it.
+        public string Cannot(Computer target, Seat from) => Check(target, from, out _, out _, out _);
+
+        private string Check(Computer target, Seat from, out Pose here, out Pose there, out Vector4 way)
+        {
+            here = there = default;
+            way = default;
+            if (!Ready) return "MotionMissing";
+            if (Active) return "Moving";
+            if (sitting.Stage != SitStage.Seated || !from) return "NotSitting";
+            if (!from.Rolls) return "SeatFixed";
+            // Nothing of this is in use while she is not at the desk.
+            foreach (var side in new[] { left, right }) side.key = side.wanted = side.speed = Vector2.zero;
+            here = new Pose(from.Place, from.transform.rotation);
+            return target.LegRoom < from.Height + Thigh * 2f ? "UnsuitableSeat" : Find(target, from, here, out there, out way);
         }
 
         // Where the chair has to stand for the keyboard: before it, as near as she likes it and the armrests allow.

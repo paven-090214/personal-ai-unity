@@ -118,53 +118,59 @@ flowchart TD
 | --- | --- |
 | object_id | 씬의 사물 고유 ID |
 | label | AI가 이해할 수 있는 이름 |
-| position / zone | 사물의 위치 또는 구역 |
-| affordances | 사물이 허용하는 상호작용 |
+| position, place_id, distance | 사물의 위치, 놓인 가구, 케이와의 거리 |
+| affordances | 사물이 허용하는 상호작용과 지금 할 수 없는 이유 |
 | state | 사용 중, 사용 가능, 열림 여부 등 |
 | interaction_anchor | 접근 위치 또는 올바른 접촉 자세의 기준점 (Unity 내부) |
 
 사물 목록은 Unity 씬의 등록된 컴포넌트에서 구성하도록 한다. Python에 모든 사물의 좌표와 이름을 하드코딩하지 않는다. 등록되지 않은 사물은 AI가 조작할 수 있는 대상이라고 가정하지 않는다.
 
-지금은 `Interactions/SceneObject`가 ID, 이름, 바라볼 위치를 등록한다. 자리(`Seat`)는 이것을 확장한 것이라 같은 ID 목록에 들어가고, ID가 겹치면 등록하지 않는다. 사용자는 화면을 보는 카메라에 붙인 `user`로 등록한다. 구역, affordances, 상태는 4단계에서 정한다.
+지금은 `Interactions/SceneObject`가 ID, 이름, 바라볼 위치를 등록한다. 자리(`Seat`)는 이것을 확장한 것이라 같은 ID 목록에 들어가고, ID가 겹치면 등록하지 않는다. 사용자의 자리는 `user`, 화면을 보는 카메라는 `camera`로 따로 등록한다. 상태와 가능한 상호작용은 [4.2](#42-상태-조회)에 있다.
 
-### 4.2 상태 조회 예시
+### 4.2 상태 조회
 
-다음 JSON은 제안 스키마의 예시이며 실제 API 응답이 아니다.
+`World/WorldObserver.Look()`이 등록된 사물과 케이의 상태를 한 번에 읽어 `WorldState`로 돌려주고, `ToJson()`이 JSON으로 쓴다. 씬에 넣는 컴포넌트는 없다. 물어볼 때마다 방을 새로 읽으므로 따로 갱신할 것이 없고, 읽는 것만으로 바뀌는 것도 없다. Unity 메인 스레드에서만 부른다.
+
+실제 출력에서 사물 하나씩만 남긴 예시다.
 
 ```json
 {
   "schema_version": 1,
-  "session_id": "demo-session",
+  "session_id": "5f0c…",
   "revision": 42,
   "character": {
-    "zone": "living_room",
-    "position": [0.0, 0.0, 1.5],
-    "posture": "standing",
-    "current_action_id": null,
-    "holding_object_id": null
+    "position": [0.12, 0.01, 1.5], "heading": 90,
+    "posture": "standing", "moving": false, "busy": false,
+    "action": null, "look": null,
+    "seat_id": null, "holding_id": "desk_book_1", "reading_id": null, "using_id": null,
+    "sees_target": false, "look_target_id": null,
+    "affordances": [{"type": "stand", "possible": false, "reason": "NotSitting"}]
   },
   "objects": [
     {
-      "object_id": "chair_01",
-      "label": "책상 의자",
-      "zone": "study",
-      "state": {"occupied": false},
-      "affordances": ["approach", "sit"]
-    },
-    {
-      "object_id": "book_01",
-      "label": "책",
-      "zone": "study",
-      "state": {"available": true},
-      "affordances": ["inspect", "pick_up"]
+      "object_id": "cup_1", "label": "컵", "kind": "item",
+      "position": [1.9, 1.01, -2.3], "distance": 2.4,
+      "state": "available", "place_id": "fridge_top",
+      "affordances": [
+        {"type": "look_at", "possible": true},
+        {"type": "pick_up", "possible": false, "reason": "HandsFull"}
+      ]
     }
+  ],
+  "ended_actions": [
+    {"action_id": "a1", "type": "pick_up", "target_id": "desk_book_1", "status": "succeeded", "reason": null}
   ]
 }
 ```
 
-정확한 좌표계·회전·단위는 Unity 프로젝트에서 정한다. 초기 LLM 판단에는 이해하기 쉬운 구역, 상태, 사물 ID를 중심으로 제공하고, 정밀 위치 및 경로 계산은 Unity가 담당한다.
+- **위치:** Unity 세계 좌표이며 단위는 m, Y가 위쪽이다. `distance`는 케이와의 수평 거리다. LLM의 판단에는 `place_id`, `distance`, `state`를 쓰고, 좌표는 화면이나 기록에 쓴다. 길과 서는 자리는 계속 Unity가 계산한다.
+- **사물의 종류(`kind`):** `seat`, `item`, `book`, `place`, `computer`, 그리고 바라보기만 하는 `object`다. 자기 종류에 없는 항목은 쓰지 않는다. `place`에는 그 위의 물건(`items`), `book`에는 `page`·`leaves`·`open`, `computer`에는 `on`이 있다. `place_id`가 `null`이면 들고 있거나 등록되지 않은 곳에 있다.
+- **할 수 있는 행동(`affordances`):** 행동 실행기의 `Check`가 실제 요청과 **같은 판정**을 한다. `possible`이 거짓이면 `reason`이 그 요청이 받을 거절 이유다. 참이면 요청이 접수된다는 뜻이지 성공한다는 뜻은 아니다. 가는 길, 설 자리, 놓을 빈자리는 실행해야 알 수 있다.
+- **바뀐 번호(`revision`):** 지난 조회와 달라졌을 때만 올라간다. 번호가 같으면 LLM을 다시 부를 이유가 없다. 케이가 스스로 움직이는 동안의 자기 위치, 들고 있는 물건과 앉은 의자의 위치, 바라보기만 하는 대상(카메라 등)의 위치, 눈이 잠깐 벗어난 것(`sees_target`), 3cm 안의 차이는 세지 않는다. 조금씩 밀려도 합쳐서 3cm를 넘으면 센다. 조회하지 않은 사이의 변화는 한 번으로 센다.
+- **지난 행동(`ended_actions`):** 최근에 끝난 8개다. 그 이전의 것도 `ActionExecutor.Find(id)`로 찾는다. 앉기나 읽기처럼 이룬 상태가 나중에 저절로 깨지면 결과는 `succeeded`로 두고 `over`에 이유를 쓴다. 거절된 요청은 시작한 적이 없으므로 남기지 않으며, 같은 ID를 다시 쓸 수 있다.
+- **이유 코드**는 실행기의 이름(`SeatTaken`)을 그대로 쓴다. 같은 뜻의 이름을 두 벌 두지 않는다.
 
-상태 조회 범위는 초기에는 등록된 생활 공간의 사물 목록으로 시작할 수 있다. 추후 주변 영역만 인식하게 만드는 등의 제약은 별도로 설계한다.
+구역(`zone`)은 넣지 않았다. 지금은 방이 하나라서 놓인 가구와 거리로 충분하다. 방이 둘 이상이 되면 추가한다. `approach`처럼 걸어가기만 하는 행동은 아직 실행기에 없어 목록에도 없다. 가구에 가려 보이지 않는 사물도 지금은 모두 알려준다. 주변만 인식하게 하는 제약은 별도로 설계한다.
 
 ## 5. 행동 계획 및 실행 계약
 
@@ -207,13 +213,14 @@ flowchart TD
   "session_id": "demo-session",
   "action_id": "action-0001",
   "status": "failed",
-  "reason": "unreachable_target",
+  "reason": "Unreachable",
   "world_revision": 43
 }
 ```
 
 상태 후보: accepted, running, succeeded, failed, cancelled, rejected.
 
+- 행동 ID의 중복 거절과 결과 조회는 구현했다(`ActionExecutor.Find`, [4.2](#42-상태-조회)). 위 JSON의 요청 형식과 전송은 Python 연동 때 만든다.
 - 이미 실행된 action_id를 재수신해도 동일 세션에서 중복 실행하지 않는 방식으로 설계한다.
 - 연결 단절/타임아웃은 성공이나 실패를 확정하지 못한 상태일 수 있다. 타임아웃 후에는 같은 ID의 상태와 실제 세계 상태를 조회하고 새 행동 여부를 판단한다.
 - 확인하지 않은 행동 결과는 활동 기록이나 기억에 성공으로 쓰지 않는다.
@@ -826,6 +833,8 @@ Assets/
 | 카메라 모드 | Fixed와 Follow, 전환 버튼 구현 및 검증 완료. 사용자가 확인했다. 고급 모드는 후속 단계 |
 | 경험 기반 학습 | 기존 Personal-AI의 기억 및 실행 결과 활용, 초기 LLM 가중치 변경 없음 (미구현) |
 | 책 읽기 | 펼치기, 책장 넘기기, 덮기를 나눈다. 책장은 요청이 있을 때만 넘긴다. 구현했고 사용자의 영상 승인을 기다린다 (2026-12-29) |
+| 컴퓨터 사용 | 앉은 채로 의자를 굴려 책상으로 간다. 구현했고 영상으로 승인받았다 (2026-12-30) |
+| 환경 상태 | 물어볼 때 방을 새로 읽는다. 행동 가능 여부는 실제 요청과 같은 판정을 쓴다 (2026-12-30) |
 | 실제 독서 | 책 오브젝트와 문서 ID 및 책갈피 연결 (통합 후 구현) |
 | 사용자의 위치 | 카메라와 나누어 방 안의 자리로 등록한다. 카메라 보기는 별도 대상으로 둔다. 사용자가 정했다 (2026-12-28) |
 | 집기와 내려놓기 | 사물의 잡는 곳과 잡는 방식만 등록하고 서는 자리와 자세는 계산한다. 책과 컵이 같은 코드를 쓴다 |
