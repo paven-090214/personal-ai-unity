@@ -6,6 +6,14 @@ namespace PersonalAI.Character
     internal struct Leg
     {
         public Vector3 upper, lower, foot, toe;
+
+        public static Leg Between(Leg a, Leg b, float share) => new Leg
+        {
+            upper = Vector3.Lerp(a.upper, b.upper, share),
+            lower = Vector3.Lerp(a.lower, b.lower, share),
+            foot = Vector3.Lerp(a.foot, b.foot, share),
+            toe = Vector3.Lerp(a.toe, b.toe, share)
+        };
     }
 
     // Works out where both legs are while a clip that walks straight follows a curved way. Every foot is set down where the body

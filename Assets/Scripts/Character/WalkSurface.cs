@@ -34,6 +34,7 @@ namespace PersonalAI.Character
         {
             private readonly Vector2 middle, right, forward;
             private readonly float width, depth, reach;
+            public readonly float Top;
 
             public Block(BoxCollider box)
             {
@@ -45,16 +46,18 @@ namespace PersonalAI.Character
                 width = box.size.x * 0.5f * Mathf.Abs(place.lossyScale.x);
                 depth = box.size.z * 0.5f * Mathf.Abs(place.lossyScale.z);
                 reach = width + depth;
+                Top = box.bounds.max.y;
             }
 
-            public bool Holds(float x, float z, out Vector2 way)
+            public bool Holds(float x, float z, float around, out Vector2 way)
             {
                 way = default;
                 x -= middle.x;
                 z -= middle.y;
-                if (x > reach || x < -reach || z > reach || z < -reach) return false;
+                float far = reach + 2f * around;
+                if (x > far || x < -far || z > far || z < -far) return false;
                 float across = x * right.x + z * right.y, along = x * forward.x + z * forward.y;
-                float outX = width - Mathf.Abs(across), outZ = depth - Mathf.Abs(along);
+                float outX = width + around - Mathf.Abs(across), outZ = depth + around - Mathf.Abs(along);
                 if (outX <= 0f || outZ <= 0f) return false;
                 way = outX < outZ ? right * (outX * Mathf.Sign(across)) : forward * (outZ * Mathf.Sign(along));
                 return true;
@@ -63,12 +66,13 @@ namespace PersonalAI.Character
 
         private readonly List<Block> blocks = new List<Block>();
 
-        // The shortest way out of the furniture for a place on the floor. Zero when it is free.
-        internal static Vector3 WayOut(Vector3 place)
+        // The shortest way out of the furniture for a place on the floor, or for something that thick. Zero when it is free, and also
+        // above furniture that is lower than Bottom.
+        internal static Vector3 WayOut(Vector3 place, float around = 0f, float bottom = float.NegativeInfinity)
         {
             foreach (var room in rooms)
                 foreach (var block in room.blocks)
-                    if (block.Holds(place.x, place.z, out var way)) return new Vector3(way.x, 0f, way.y);
+                    if (block.Top > bottom && block.Holds(place.x, place.z, around, out var way)) return new Vector3(way.x, 0f, way.y);
             return Vector3.zero;
         }
 

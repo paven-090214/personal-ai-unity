@@ -110,7 +110,7 @@ namespace PersonalAI.Character
         public bool Supports(WalkTurnSet.Turn next) => animator.HasState(0, Animator.StringToHash(next.state));
 
         // Share of the walk loop left until the step where this clip takes over.
-        private float Ahead(WalkTurnSet.Turn next)
+        public float Ahead(WalkTurnSet.Turn next)
         {
             if (!InLoop) return float.PositiveInfinity;
             return Mathf.Repeat(next.walkIn - animator.GetCurrentAnimatorStateInfo(0).normalizedTime, 1f);
@@ -122,6 +122,8 @@ namespace PersonalAI.Character
         // Metres until then. The feet cover the same ground at any speed.
         public float Distance(WalkTurnSet.Turn next) => Ahead(next) * set.stride;
         public float Stride => set.stride;
+        // The share of the walk loop that passes in so many seconds, when the walk may get faster by so much meanwhile.
+        public float Within(float seconds, float faster) => set ? seconds * (animator.speed + faster) / set.cycle : 0f;
 
         // Pace is how fast the clip plays, compared with how it was recorded.
         public void Begin(WalkTurnSet.Step next, float travel, float pace = 1f)

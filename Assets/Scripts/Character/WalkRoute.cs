@@ -12,6 +12,19 @@ namespace PersonalAI.Character
         // The way begins or ends close to furniture, and Kei may pass its points at some distance.
         private bool leaving;
         public IReadOnlyList<Vector3> Points => points;
+
+        // The same way from the same place on.
+        public void Follow(WalkRoute other)
+        {
+            points.Clear();
+            points.AddRange(other.points);
+            next = other.next;
+            leaving = other.leaving;
+            Entry = other.Entry;
+            Straight = other.Straight;
+            Near = other.Near;
+        }
+
         public int Next => next;
         // How far from a corner she may leave the straight way to it.
         internal const float Rounding = 0.72f;
@@ -21,7 +34,7 @@ namespace PersonalAI.Character
         // The direction in which she comes to a place is that of so many metres before it.
         private const float LastPart = 1f;
         // Lengths of the straight line at the end of a walk that has to end facing something.
-        private static readonly float[] Straights = { 1.5f, 1.2f, 0.9f, 0.6f, 0.4f };
+        internal static readonly float[] Straights = { 1.5f, 1.2f, 0.9f, 0.6f, 0.4f };
         // How tightly she walks round a corner, how far she needs to stop after it, and what a missing metre of that and a turn
         // on the spot count for, in metres of a longer way.
         private const float Radius = 0.35f, StopRoom = 0.2f, ShortLine = 5f, SpotTurn = 2.5f, SpotAngle = 12f;
@@ -73,6 +86,19 @@ namespace PersonalAI.Character
             if (inward.sqrMagnitude < 0.01f) inward = edge.normal;
             var safe = Vector3.ProjectOnPlane(heading, inward) + inward * 0.18f;
             return Vector3.RotateTowards(forward, safe.normalized, maxDegrees * Mathf.Deg2Rad, 0f);
+        }
+
+        // One step along the way of the walk, turning by up to so many degrees. False when there is no room for it.
+        public static bool Steer(Pose body, Vector3 goal, float angle, float distance, float remaining, float maxDegrees, bool near, out Pose next)
+        {
+            var heading = Quaternion.AngleAxis(Mathf.Clamp(angle, -maxDegrees, maxDegrees), Vector3.up) * body.rotation * Vector3.forward;
+            // A goal beside furniture is approached directly.
+            if (remaining >= 0.8f || !Clear(body.position, goal, near))
+                heading = SteerFromEdge(body.position, heading, body.rotation * Vector3.forward, maxDegrees, near);
+            bool free = TryAdvance(body.position, ref heading, Mathf.Min(distance, remaining), out var place, near);
+            // Subtracting rounded world positions loses the direction of tiny first steps.
+            next = new Pose(place, Quaternion.LookRotation(heading));
+            return free;
         }
 
         public static bool TryAdvance(Vector3 position, ref Vector3 heading, float distance, out Vector3 next, bool near = false)
@@ -148,8 +174,8 @@ namespace PersonalAI.Character
         }
 
         // Ends with a straight line along the heading, so that Kei turns while she walks and not after she has arrived.
-        // Every length of that line is another way. The shortest one with the least turning is taken.
-        public bool PlanApproach(Vector3 start, Vector3 target, float heading, bool near)
+        // Every length of that line is another way. The shortest one with the least turning is taken, or with a length that way.
+        public bool PlanApproach(Vector3 start, Vector3 target, float heading, bool near, float? only = null)
         {
             var ahead = Quaternion.Euler(0f, heading, 0f) * Vector3.forward;
             List<Vector3> chosen = null;
@@ -163,6 +189,7 @@ namespace PersonalAI.Character
                 return Round(new List<Vector3> { start, target }, true);
             foreach (float length in Straights)
             {
+                if (only.HasValue && length != only.Value) continue;
                 var entry = target - ahead * length;
                 if (!NavMesh.SamplePosition(entry, out var hit, SampleRadius, WalkSurface.Usual) || !Clear(hit.position, target, true) ||
                     !Corners(start, hit.position, near, out var corners)) continue;
@@ -177,7 +204,7 @@ namespace PersonalAI.Character
                 Straight = length;
             }
             // From close by, or where there is no room for a line. She turns on the spot in the end.
-            if ((chosen == null || Vector3.Distance(start, target) < Straights[0]) && Corners(start, target, true, out var direct))
+            if (!only.HasValue && (chosen == null || Vector3.Distance(start, target) < Straights[0]) && Corners(start, target, true, out var direct))
             {
                 float turn = Vector3.Angle(direct[direct.Count - 1] - direct[direct.Count - 2], ahead);
                 if (chosen == null || Turning(direct, ahead) + (turn > SpotAngle ? SpotTurn : 0f) < best)

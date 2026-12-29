@@ -141,11 +141,39 @@ namespace PersonalAI.Interactions
             return false;
         }
 
-        // Half its length along a level direction given from the foot.
+        // Half the length of its body along a level direction given from the foot.
         public float Extent(Vector3 direction)
         {
             return round ? size.x * 0.5f : Mathf.Abs(direction.x) * size.x * 0.5f + Mathf.Abs(direction.z) * size.z * 0.5f;
         }
+
+        // How far it reaches in that direction with its handles.
+        public float Reach(Vector3 direction)
+        {
+            float far = Extent(direction);
+            foreach (var bar in bars)
+                foreach (var point in bar.points) far = Mathf.Max(far, point.x * direction.x + point.z * direction.z + bar.radius);
+            return far;
+        }
+
+        // Whether something reaches out of its body, so that it matters which way it is turned even when it is round.
+        public bool Protrudes => bars.Length > 0;
+
+        // Whether what reaches out of it touches something solid when its foot is there.
+        internal bool ProtrudesInto(Pose there, System.Func<Collider, bool> matters)
+        {
+            foreach (var bar in bars)
+                for (int i = 1; i < bar.points.Length; i++)
+                {
+                    int count = Physics.OverlapCapsuleNonAlloc(there.position + there.rotation * bar.points[i - 1], there.position + there.rotation * bar.points[i], bar.radius, touched,
+                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                    for (int j = 0; j < count; j++)
+                        if (matters(touched[j])) return true;
+                }
+            return false;
+        }
+
+        private static readonly Collider[] touched = new Collider[16];
 
         // The room between it, with its foot there, and another thing at the same height. Way leads away from that thing.
         public float Gap(Grabbable other, Pose there, out Vector3 way)
@@ -159,7 +187,7 @@ namespace PersonalAI.Interactions
             float far = other.Distance(point);
             way = new Vector3(other.Distance(point + Vector3.right * d) - far, 0f, other.Distance(point + Vector3.forward * d) - far).normalized;
             way = its.rotation * way;
-            return far - Extent(Quaternion.Inverse(there.rotation) * way);
+            return far - Reach(Quaternion.Inverse(there.rotation) * -way);
         }
 
         // How far it has to move aside there to pass the other things. It keeps less room from those that stand close to its places.

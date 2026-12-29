@@ -87,10 +87,15 @@ namespace PersonalAI.Interactions
                     {
                         var at = Quaternion.Euler(0f, Heading, 0f) * new Vector3(Along(i, across, inside.x), 0f, Along(j, deep, inside.y));
                         var foot = new Pose(Place + at, Quaternion.Euler(0f, Heading + turned, 0f));
-                        if (!Empty(item, foot, carrier, 0f)) continue;
-                        float whole = cost + Crowding(item, foot, carrier);
+                        if (!(item.Round && item.Protrudes) && !Empty(item, foot, carrier, 0f)) continue;
+                        float whole = item.Protrudes ? 0f : cost + Crowding(item, foot, carrier);
                         for (float round = 0f; round < (item.Round ? 360f : 1f); round += across * deep > 4 ? RoundStep * 2f : RoundStep)
-                            spots.Add(new RestSpot(new Pose(foot.position, foot.rotation * Quaternion.Euler(0f, round, 0f)), whole));
+                        {
+                            var there = new Pose(foot.position, foot.rotation * Quaternion.Euler(0f, round, 0f));
+                            // A handle needs room as well.
+                            if (item.Round && item.Protrudes && !Empty(item, there, carrier, 0f)) continue;
+                            spots.Add(new RestSpot(there, item.Protrudes ? cost + Crowding(item, there, carrier) : whole));
+                        }
                     }
             }
             return !fits ? "UnsuitablePlace" : spots.Count == 0 ? "PlaceBlocked" : null;
@@ -102,7 +107,9 @@ namespace PersonalAI.Interactions
         private Vector2 Free(Grabbable item, float turned)
         {
             var back = Quaternion.Euler(0f, -turned, 0f);
-            return size * 0.5f - new Vector2(item.Extent(back * Vector3.right), item.Extent(back * Vector3.forward));
+            // Of something round only the body has to stand on it. Its handle may reach over the edge.
+            if (item.Round) return size * 0.5f - Vector2.one * (item.Size.x * 0.5f);
+            return size * 0.5f - new Vector2(Mathf.Max(item.Reach(back * Vector3.right), item.Reach(back * Vector3.left)), Mathf.Max(item.Reach(back * Vector3.forward), item.Reach(back * Vector3.back)));
         }
 
         // Whether nothing registered and nothing solid is where the item would stand.
@@ -132,12 +139,13 @@ namespace PersonalAI.Interactions
             // The surfaces that SeatContact measures are on a layer of their own, which is left out here.
             int count = Physics.OverlapBoxNonAlloc(foot.position + Vector3.up * (Grazing + half.y), half, touched, foot.rotation,
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            bool Matters(Collider solid) => !Under(solid.bounds, foot.position.y) && !solid.transform.IsChildOf(item.transform) && !(carrier && solid.transform.IsChildOf(carrier));
             for (int i = 0; i < count; i++)
-                if (!Under(touched[i].bounds, foot.position.y) && !touched[i].transform.IsChildOf(item.transform) && !(carrier && touched[i].transform.IsChildOf(carrier))) return false;
-            return true;
+                if (Matters(touched[i])) return false;
+            return !item.Protrudes || !item.ProtrudesInto(foot, Matters);
         }
 
-        // Two upright boxes. They are apart when one of their sides separates them.
+        // Two upright boxes with what reaches out of them. They are apart when one of their sides separates them.
         private static bool Overlap(Grabbable item, Pose pose, Grabbable other)
         {
             var foot = other.Foot;
@@ -146,9 +154,10 @@ namespace PersonalAI.Interactions
             foreach (var turn in new[] { pose.rotation, foot.rotation })
                 foreach (var side in new[] { Vector3.right, Vector3.forward })
                 {
-                    var axis = turn * side;
-                    float room = item.Extent(Quaternion.Inverse(pose.rotation) * axis) + other.Extent(Quaternion.Inverse(foot.rotation) * axis);
-                    if (Mathf.Abs(Vector3.Dot(offset, axis)) >= room) return false;
+                    // From the one towards the other.
+                    var axis = turn * side * (Vector3.Dot(offset, turn * side) < 0f ? -1f : 1f);
+                    float room = item.Reach(Quaternion.Inverse(pose.rotation) * axis) + other.Reach(Quaternion.Inverse(foot.rotation) * -axis);
+                    if (Vector3.Dot(offset, axis) >= room) return false;
                 }
             return true;
         }

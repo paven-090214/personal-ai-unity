@@ -16,6 +16,8 @@ namespace PersonalAI.Character
     public sealed class HandMotion : MonoBehaviour
     {
         // Seconds. A longer way takes longer.
+        // By how much what she carries moves to each side and down while she walks, in metres.
+        private const float Sways = 0.06f, Sinks = 0.18f;
         private const float ShortReach = 0.7f, ReachPerMetre = 0.6f, LongestReach = 1.15f, ShortReturn = 1.1f;
         // A thing in the hand that has to be turned on the way takes this much longer for every quarter turn.
         private const float TurnTime = 0.45f;
@@ -130,19 +132,23 @@ namespace PersonalAI.Character
                 Limb.Find(animator, transform, HumanBodyBones.LeftUpperLeg), Limb.Find(animator, transform, HumanBodyBones.LeftLowerLeg),
                 Limb.Find(animator, transform, HumanBodyBones.RightUpperLeg), Limb.Find(animator, transform, HumanBodyBones.RightLowerLeg)
             };
-            if (left.Ready && right.Ready && legs[0] && legs[1] && legs[2] && legs[3]) planner = new ReachPlanner(lean, left, right, body);
+            if (left.Ready && right.Ready && legs[0] && legs[1] && legs[2] && legs[3]) planner = new ReachPlanner(lean, left, right, body, walker);
         }
 
         private Pose Here => new Pose(body.position, body.rotation);
 
-        // Whether and how Kei could take it, from where she stands or from anywhere. Returns why not.
-        public string FindPick(Grabbable thing, From from, out ReachPlan found) => planner.Choose(thing, ReachPlanner.Grips(thing), Here, from, out found);
+        // Whether and how Kei could take it, from where she stands or from anywhere. Only one search at a time.
+        public ReachSearch FindPick(Grabbable thing, From from) => new ReachSearch(search => planner.Choose(search, thing, ReachPlanner.Grips(thing), Here, from));
 
-        // Where on it and how Kei could put down what she holds. Returns why not.
-        public string FindPlace(RestPlace place, From from, out ReachPlan found)
+        // Where on it and how Kei could put down what she holds.
+        public ReachSearch FindPlace(RestPlace place, From from) => new ReachSearch(search => Search(search, place, from));
+
+        private IEnumerable<int> Search(ReachSearch search, RestPlace place, From from)
         {
-            found = default;
-            return place.Spots(item, body, spots) ?? planner.Choose(item, ReachPlanner.Rests(item, spots, flat, plan.Grip, arm.Left, body.position), Here, from, out found);
+            search.Problem = place.Spots(item, body, spots);
+            if (search.Problem != null) yield break;
+            yield return 0;
+            foreach (int part in planner.Choose(search, item, ReachPlanner.Rests(item, spots, flat, plan.Grip, arm.Left, body.position), Here, from)) yield return part;
         }
 
         // Both begin while Kei takes her last step or once she stands. Arrive has to follow before the fingers close or open.
@@ -202,10 +208,11 @@ namespace PersonalAI.Character
             if (goal && Stage == HandStage.Lowering && !goal.Clear(item, plan.Foot, body) || !planner.Again(ref found, Here, item))
             {
                 // The hand is on its way already, so another one cannot help.
-                string problem = Stage == HandStage.Reaching ?
-                    planner.Choose(item, ReachPlanner.Grips(item).Where(way => way.Left == arm.Left && way.Grip == plan.Grip), Here, From.Here, out found) :
-                    FindPlace(goal, From.Here, out found);
-                if (problem != null) return problem;
+                var other = Stage == HandStage.Reaching ?
+                    new ReachSearch(search => planner.Choose(search, item, ReachPlanner.Grips(item).Where(way => way.Left == arm.Left && way.Grip == plan.Grip), Here, From.Here)) :
+                    FindPlace(goal, From.Here);
+                if (other.Finish().Problem != null) return other.Problem;
+                found = other.Plan;
             }
             if (!motor.Take(this)) return "BodyInUse";
             bool same = found.Flat == plan.Flat && found.Foot == plan.Foot;
@@ -283,7 +290,7 @@ namespace PersonalAI.Character
             if (stage == HandStage.Lifting) returnTime = ShortReturn + Turning();
             else if (stage == HandStage.Withdrawing) returnTime = ShortReturn;
             // Given up on the way out, the hand goes back the way it came.
-            lift = stage == HandStage.Lifting || stage == HandStage.Withdrawing && Stage == HandStage.Releasing ? plan.LiftBack : plan.Lift;
+            lift = stage == HandStage.Lifting && !goal || stage == HandStage.Withdrawing && Stage == HandStage.Releasing ? plan.LiftBack : plan.Lift;
             Stage = stage;
             elapsed = 0f;
             from = shown;
@@ -536,10 +543,27 @@ namespace PersonalAI.Character
             arm.Fingers.Curl(curled, closing, carried);
             if (lying.HasValue) item.MoveTo(lying.Value);
             else if (Held) item.MoveTo(arm.Palm.In(Foot(slope)));
+            Show();
             Help(helper);
             if (help <= 0f && lean.Angle > 0f)
                 other.Upper.rotation = Quaternion.AngleAxis(-lean.Angle * Hanging, body.right) * other.Upper.rotation;
             Finish();
+        }
+
+        // Lets the walk know what she carries and where. While she walks it sways to all sides and sinks a little, so it takes more room
+        // than now that she stands.
+        private void Show()
+        {
+            if (!walker || walker.Active && Held) return;
+            walker.Load.Clear();
+            if (Stage != HandStage.Holding || !Held) return;
+            var foot = item.Foot;
+            for (int i = 0; i < 8; i++)
+            {
+                var corner = new Vector3((i & 1) - 0.5f, i >> 1 & 1, (i >> 2) - 0.5f);
+                var at = Quaternion.Inverse(body.rotation) * (foot.position + foot.rotation * Vector3.Scale(corner, item.Size + new Vector3(Sways, 0f, Sways) * 2f) - body.position);
+                walker.Load.Add(at + Vector3.down * Sinks);
+            }
         }
 
         // What is carried upright does not go through other things on the way.
@@ -618,7 +642,11 @@ namespace PersonalAI.Character
                 closing = 1f;
                 slope = plan.Slope;
                 // The palm is where it should be, but only the fingers can hold something. Otherwise it is put down again at once.
-                if (arm.Fingers.Holds(item, grip.kind)) Set(HandStage.Lifting);
+                if (arm.Fingers.Holds(item, grip.kind))
+                {
+                    Set(HandStage.Lifting);
+                    goal = null;
+                }
                 else
                 {
                     Failure = "NotHeld";
@@ -634,6 +662,14 @@ namespace PersonalAI.Character
                 }
                 Failure = "NotReached";
                 Leave();
+            }
+            // Something came to stand there while the fingers opened. They close again, and she keeps what she holds.
+            else if (Stage == HandStage.Releasing && goal && Failure == null && !goal.Clear(item, plan.Foot, body))
+            {
+                Failure = "PlaceBlocked";
+                float opened = elapsed;
+                Set(HandStage.Grasping);
+                elapsed = Mathf.Max(0f, ReachPath.GraspTime(grip.kind) - opened);
             }
             else if (Stage == HandStage.Releasing && elapsed >= ReachPath.GraspTime(grip.kind))
             {
@@ -660,6 +696,7 @@ namespace PersonalAI.Character
         private void Rest()
         {
             Stage = HandStage.Free;
+            if (walker) walker.Load.Clear();
             Moving = mend = false;
             lean.Share = mending = 0f;
             motor.Release(this);

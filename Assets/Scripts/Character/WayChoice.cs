@@ -9,6 +9,8 @@ namespace PersonalAI.Character
     {
         // What a metre of furniture in front of her counts for when ways are compared.
         private const float CrowdCost = 8f;
+        // How far she may turn while she hardly gets on, in degrees, and what more than that counts for.
+        private const float LargestSpin = 8f, SpinCost = 1.5f;
 
         // One way for several clips.
         internal sealed class Draft
@@ -39,8 +41,12 @@ namespace PersonalAI.Character
             public WalkTurnSet.Step step;
             // How far the clip walks, and how far along the route the way ends.
             public float travel, joined;
+            // Where the first steps of a longer walk lead, and which way she then goes.
+            public Pose to;
             public float cost;
-            public bool weighed;
+            public bool weighed, rehearsed;
+            // She turns far on it while she hardly gets on.
+            public bool spins;
         }
 
         // The cheapest one is the first, and none is cheaper than the one at half its number.
@@ -51,7 +57,12 @@ namespace PersonalAI.Character
 
         public WayChoice(Rehearsal rehearsal) => this.rehearsal = rehearsal;
 
-        public void Clear() => options.Clear();
+        public void Clear()
+        {
+            options.Clear();
+            spent = 0;
+            Patient = false;
+        }
 
         public void Add(Option option)
         {
@@ -82,12 +93,34 @@ namespace PersonalAI.Character
 
         // What it costs to work a way out and to go through it, compared with each other.
         private const int Weighing = 1, Rehearsing = 5;
+        // Good ways are among the cheapest ones. After so much work the rest is not worth looking at, while there are other ways to go.
+        private const int MostWork = 2000;
+        private const float Same = 0.12f, SameTurn = 20f;
+        private int spent;
+        // Whether all of them are looked at, because there is nothing else.
+        public bool Patient { get; set; }
+
+        // Leaves out what leads nearly to the same place.
+        public void Drop(Pose place)
+        {
+            var others = options.FindAll(option => Vector3.Distance(option.to.position, place.position) > Same || Quaternion.Angle(option.to.rotation, place.rotation) > SameTurn);
+            options.Clear();
+            foreach (var other in others) Add(other);
+        }
 
         // Goes through the best ways until one is allowed, or until the work for one frame is done. Then it goes on the next time.
-        public Option Best(bool near, int work)
+        // Keep: another one may be asked for afterwards.
+        public Option Best(bool near, int work, bool keep = false)
         {
+            int before = spent + work;
             while (options.Count > 0 && work > 0)
             {
+                if (!Patient && before - work > MostWork)
+                {
+                    var known = options.Find(other => other.rehearsed);
+                    Clear();
+                    return known;
+                }
                 var option = Take();
                 if (!option.weighed)
                 {
@@ -97,7 +130,8 @@ namespace PersonalAI.Character
                     {
                         option.way = option.draft.Draw();
                         if (option.way.Length > option.step.longest + 0.02f) continue;
-                        option.travel = Mathf.Clamp(option.way.Length, option.travel, option.step.longest);
+                        // The first steps of a longer walk always have the same length.
+                        if (option.step.walkOut < 0f) option.travel = Mathf.Clamp(option.way.Length, option.travel, option.step.longest);
                         if (!option.draft.Clear(option.way, near)) continue;
                         option.way.Ease(option.care);
                     }
@@ -110,12 +144,26 @@ namespace PersonalAI.Character
                 }
                 else
                 {
-                    work -= Rehearsing;
-                    if (!rehearsal.Allows(option.step, option.way, option.travel)) continue;
-                    options.Clear();
+                    if (!option.rehearsed)
+                    {
+                        work -= Rehearsing;
+                        if (!rehearsal.Allows(option.step, option.way, option.travel)) continue;
+                        option.rehearsed = true;
+                        // Turning on the spot is only better than not getting there at all.
+                        if (rehearsal.Spin > LargestSpin)
+                        {
+                            option.spins = true;
+                            option.cost += SpinCost;
+                            Add(option);
+                            continue;
+                        }
+                    }
+                    if (keep) spent = before - work;
+                    else Clear();
                     return option;
                 }
             }
+            spent = options.Count > 0 ? before - work : 0;
             return null;
         }
     }
