@@ -214,8 +214,8 @@ namespace PersonalAI.Character
                 bool down = aim.y < 0f;
                 Share(aim.y, down ? eyeRange.z : eyeRange.y, down ? HeadDown : HeadUp, down ? TorsoDown : 0f, out headGoal.y, out torsoGoal.y);
                 headGoal -= pose;
-                // What already bends the back towards something low counts as well.
-                if (lean) torsoGoal.y = Mathf.Min(0f, torsoGoal.y + lean.Angle);
+                // While the hands are at work the back bends only for them, not to see better.
+                if (lean && lean.Share > 0f) torsoGoal.y = 0f;
             }
             torsoTurn = Damp(torsoTurn, torsoGoal, ref torsoSpeed, TorsoTime, TorsoSpeed);
             headTurn = Damp(headTurn, headGoal, ref headSpeed, HeadTime, HeadSpeed);

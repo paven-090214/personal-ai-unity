@@ -193,7 +193,7 @@ namespace PersonalAI.Tests
             return thing;
         }
 
-        private RestPlace Place(string id, Vector3 position, float width = 0.3f)
+        private RestPlace Place(string id, Vector3 position, float width = 0.23f, float depth = 0f)
         {
             var item = Create(id);
             item.SetActive(false);
@@ -202,7 +202,7 @@ namespace PersonalAI.Tests
             Fill(place, fields =>
             {
                 fields.FindProperty("id").stringValue = id;
-                fields.FindProperty("size").vector2Value = new Vector2(width, width);
+                fields.FindProperty("size").vector2Value = new Vector2(width, depth > 0f ? depth : width);
             });
             item.SetActive(true);
             return place;
@@ -576,6 +576,40 @@ namespace PersonalAI.Tests
             Assert.AreEqual(GrabState.Available, Grabbable.Find("book").State);
         }
 
+        // Something stands in her way when she gets there, but not from everywhere. She takes the hand back and uses the
+        // other one, or goes round it.
+        [UnityTest]
+        public IEnumerator TriesAnotherWayWhenItIsBlockedThere([Values(false, true)] bool cancelled)
+        {
+            AddDesk();
+            yield return null;
+            var cup = Thing("cup", Shape.Cup, OnDesk(0f));
+            Assert.AreEqual(ActionStatus.Accepted, executor.PickUp("a", "cup").Status);
+            yield return Until(HandStage.Reaching);
+            var way = Quaternion.Euler(0f, executor.transform.eulerAngles.y, 0f);
+            var post = Box("Post", cup.Foot.position + way * new Vector3(0f, 0.3f, -0.14f), new Vector3(0.12f, 0.6f, 0.01f));
+            post.transform.rotation = way;
+            Physics.SyncTransforms();
+            yield return Until(HandStage.Withdrawing);
+            var before = executor.transform.position;
+            bool left = hands.Uses.Left;
+            Assert.IsTrue(executor.Busy);
+            if (cancelled)
+            {
+                Assert.IsTrue(executor.Cancel());
+                yield return Done();
+                Ended("a", ActionStatus.Cancelled);
+                yield return Settled();
+                HandsFree();
+                Assert.AreEqual(GrabState.Available, cup.State);
+                yield break;
+            }
+            yield return Done();
+            Ended("a", ActionStatus.Succeeded);
+            Assert.AreSame(cup, executor.Holding);
+            Assert.IsTrue(hands.Uses.Left != left || Vector3.Distance(before, executor.transform.position) > 0.1f, "The other hand, or another place.");
+        }
+
         // The way was free when she set off. She looks at it again where she stands.
         [UnityTest]
         public IEnumerator LooksAtTheWayAgainOnceSheStands([Values(false, true)] bool closed)
@@ -830,6 +864,143 @@ namespace PersonalAI.Tests
             Assert.IsFalse(executor.Cancel());
             yield return Done();
             Ended("c", ActionStatus.Succeeded);
+        }
+
+        // The whole front of the desk is one place.
+        private RestPlace Top() => Place("top", OnDesk(0f, 0.3f), 2.4f, 0.6f);
+
+        private static bool On(RestPlace place, Grabbable thing)
+        {
+            var at = place.transform.InverseTransformPoint(thing.Foot.position);
+            return Mathf.Abs(at.y) < 0.003f && Mathf.Abs(at.x) + thing.Size.x * 0.5f <= place.Size.x * 0.5f && Mathf.Abs(at.z) + thing.Size.z * 0.5f <= place.Size.y * 0.5f;
+        }
+
+        // On a table there is room everywhere, so nobody walks along it to put something down.
+        [UnityTest]
+        public IEnumerator PutsItDownWhereSheStands([Values(-0.7f, 0f, 0.7f)] float where, [Values(false, true)] bool cup)
+        {
+            AddDesk();
+            yield return null;
+            var top = Top();
+            var thing = Thing("thing", cup ? Shape.Cup : Shape.Book, OnDesk(where));
+            yield return Take("thing");
+            yield return Settled();
+            var before = walker.Position;
+            Assert.AreEqual(ActionStatus.Accepted, executor.Place("b", "top").Status);
+            yield return Done();
+            Ended("b", ActionStatus.Succeeded);
+            Assert.Less(Vector3.Distance(before, walker.Position), 0.05f, "She walked although there was room in front of her.");
+            Assert.IsTrue(On(top, thing), "It stands on the surface.");
+            Assert.Less(Mathf.Abs(thing.Foot.position.x - where), 0.5f);
+        }
+
+        // Other things on the table are left alone, whoever put them there, and a hand has room beside them.
+        [UnityTest]
+        public IEnumerator FindsRoomBetweenOtherThings()
+        {
+            AddDesk();
+            yield return null;
+            var top = Top();
+            var thing = Thing("thing", Shape.Cup, OnDesk(0f));
+            yield return Take("thing");
+            yield return Settled();
+            var others = new List<Grabbable>();
+            for (int i = 0; i < 6; i++) others.Add(Thing("other " + i, Shape.Cup, OnDesk(-0.6f + i * 0.24f, 0.13f + i % 2 * 0.12f)));
+            Assert.AreEqual(ActionStatus.Accepted, executor.Place("b", "top").Status);
+            yield return Done();
+            Ended("b", ActionStatus.Succeeded);
+            Assert.IsTrue(On(top, thing));
+            foreach (var other in others)
+            {
+                Assert.Greater(thing.Gap(other, thing.Foot, out _), 0.01f, other.Id);
+                Assert.AreEqual(DeskHeight, other.Foot.position.y, 0.001f);
+            }
+        }
+
+        // Something is put just where she wanted to put hers. She takes another spot and goes on.
+        [UnityTest]
+        public IEnumerator TakesAnotherSpotWhenHersIsTaken([Values] bool onTheWay)
+        {
+            AddDesk();
+            yield return null;
+            var top = Top();
+            var thing = Thing("thing", Shape.Cup, OnDesk(-0.5f));
+            yield return Take("thing");
+            yield return Settled();
+            // She comes back to the desk.
+            walker.MoveTo(new Vector3(0.6f, 0f, -1.5f));
+            yield return null;
+            while (walker.Active) yield return null;
+            Assert.AreEqual(ActionStatus.Accepted, executor.Place("b", "top").Status);
+            if (onTheWay) yield return Wait(0.5f);
+            else yield return Until(HandStage.Lowering);
+            Assert.IsFalse(motor.Held);
+            var spot = executor.Aim.Value;
+            var other = Thing("other", Shape.Cup, spot.position);
+            yield return Done();
+            Ended("b", ActionStatus.Succeeded);
+            Assert.IsTrue(On(top, thing));
+            Assert.Greater(thing.Gap(other, thing.Foot, out _), 0.005f);
+        }
+
+        // Where something is follows from the room itself, whoever moved it.
+        [UnityTest]
+        public IEnumerator KnowsWhereThingsAre()
+        {
+            AddDesk();
+            yield return null;
+            Top();
+            var thing = Thing("thing", Shape.Cup, OnDesk(0f));
+            Thing("other", Shape.Book, new Vector3(-2f, 0f, -2f));
+            Assert.IsFalse(Whereabouts.Find("nothing", out _));
+            Assert.IsTrue(Whereabouts.Find("other", out var other));
+            Assert.IsNull(other.PlaceId, "The floor is not a registered place.");
+            Assert.IsTrue(Whereabouts.Find("thing", out var before));
+            Assert.AreEqual("top", before.PlaceId);
+            Assert.AreEqual(GrabState.Available, before.State);
+            yield return Take("thing");
+            Whereabouts.Find("thing", out var carried);
+            Assert.AreEqual(GrabState.Held, carried.State);
+            Assert.IsNull(carried.PlaceId);
+            Assert.IsEmpty(Whereabouts.All("top"));
+            yield return Settled();
+            executor.Place("b", "top");
+            yield return Done();
+            Ended("b", ActionStatus.Succeeded);
+            Whereabouts.Find("thing", out var after);
+            Assert.AreEqual("top", after.PlaceId);
+            Assert.AreEqual(thing.Foot.position, after.Position);
+            Assert.AreEqual(GrabState.Available, after.State);
+            thing.MoveTo(new Pose(new Vector3(-2f, 0f, -1f), Quaternion.identity));
+            Whereabouts.Find("thing", out after);
+            Assert.IsNull(after.PlaceId);
+            Assert.AreEqual(2, Whereabouts.All().Count);
+        }
+
+        // The same surface and the same things always lead to the same spot.
+        [UnityTest]
+        public IEnumerator SpotsAreNotLeftToChance()
+        {
+            AddDesk();
+            yield return null;
+            var top = Top();
+            var thing = Thing("thing", Shape.Book, OnDesk(0f));
+            Thing("other", Shape.Cup, OnDesk(0.4f, 0.3f));
+            yield return Take("thing");
+            yield return Settled();
+            Assert.IsNull(hands.FindPlace(top, From.Anywhere, out var first));
+            Assert.IsNull(hands.FindPlace(top, From.Anywhere, out var second));
+            Assert.AreEqual(first.Foot, second.Foot);
+            var spots = new List<RestSpot>();
+            Assert.IsNull(top.Spots(thing, null, spots));
+            Assert.Greater(spots.Count, 50);
+            // Nothing sticks out over the edge, and nothing is askew.
+            foreach (var spot in spots)
+            {
+                var at = top.transform.InverseTransformPoint(spot.Foot.position);
+                Assert.Less(Mathf.Abs(at.x), 1.2f - 0.1f);
+                Assert.Less(Mathf.Abs(at.z), 0.3f - 0.1f);
+            }
         }
 
         [UnityTest]

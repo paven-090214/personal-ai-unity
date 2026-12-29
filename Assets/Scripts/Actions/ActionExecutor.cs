@@ -227,7 +227,7 @@ namespace PersonalAI.Actions
             else if (held) Interrupted?.Invoke(new ActionResult(sightId, "look_at", sightName, ActionStatus.Failed, reason, Posture));
         }
 
-        private void AimEyes() => gaze.LookAt(Watched ? Watched.SightPoint : (Vector3?)null);
+        private void AimEyes() => gaze.LookAt(Watched ? Seen(Watched) : (Vector3?)null);
 
         private void StopTurning()
         {
@@ -248,7 +248,7 @@ namespace PersonalAI.Actions
                 glance = focus;
                 if (!same) AimEyes();
             }
-            if (Watched) gaze.Follow(Watched.SightPoint);
+            if (Watched) gaze.Follow(Seen(Watched));
             if (lookId == null) return;
             if (!gaze.Ready) StopLooking(ActionStatus.Failed, "MotionMissing");
             else if (lookType == "look_ahead" ? gaze.AtRest : LookingAt == sight && !turning) EndLook(ActionStatus.Succeeded, null);

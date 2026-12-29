@@ -18,6 +18,8 @@ namespace PersonalAI.Character
         private const float SampleRadius = 0.1f, Deeper = 0.1f, Aslant = 0.5f;
         // So far outside a place still counts as inside.
         private const float EdgeTolerance = 0.02f;
+        // The direction in which she comes to a place is that of so many metres before it.
+        private const float LastPart = 1f;
         // Lengths of the straight line at the end of a walk that has to end facing something.
         private static readonly float[] Straights = { 1.5f, 1.2f, 0.9f, 0.6f, 0.4f };
         // How tightly she walks round a corner, how far she needs to stop after it, and what a missing metre of that and a turn
@@ -124,8 +126,17 @@ namespace PersonalAI.Character
         public static Vector3 Arrival(Vector3 from, Vector3 place)
         {
             if (!Nearest(place, out var goal) || !Corners(from, goal, !Contains(from), out var corners)) return Vector3.zero;
-            var way = corners[corners.Count - 1] - corners[corners.Count - 2];
-            return Vector3.Distance(from, goal) < 0.8f ? Vector3.zero : Vector3.ProjectOnPlane(way, Vector3.up).normalized;
+            if (Vector3.Distance(from, goal) < 0.8f) return Vector3.zero;
+            // After a corner shortly before the place she still comes partly from the way before it.
+            var way = Vector3.zero;
+            float left = LastPart;
+            for (int i = corners.Count - 1; i > 0 && left > 0f; i--)
+            {
+                var part = Vector3.ClampMagnitude(Vector3.ProjectOnPlane(corners[i] - corners[i - 1], Vector3.up), left);
+                way += part;
+                left -= part.magnitude;
+            }
+            return way.normalized;
         }
 
         // Near: Kei is still close to something she used, outside the usual area.

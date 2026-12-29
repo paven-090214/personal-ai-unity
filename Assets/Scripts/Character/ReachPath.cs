@@ -124,6 +124,16 @@ namespace PersonalAI.Character
         // The palm while something hangs from the hand, seen from the body.
         public static Quaternion Down(float side) => Quaternion.LookRotation(new Vector3(0f, -1f, 0.1f), new Vector3(side, 0f, 0f));
 
+        // What hangs from it turns along with this share of the swing of the arm.
+        private const float Dangling = 0.55f;
+
+        // The palm of a hand in which something hangs. The arm swings a little less than without it, and the thing goes along.
+        public static Pose Hanging(Vector3 shoulder, Quaternion turn, float side, float length, float swing)
+        {
+            float angle = Mathf.Atan2(swing, length);
+            return new Pose(shoulder + turn * new Vector3(side * 0.1f, -length * 1.05f * Mathf.Cos(angle), swing), turn * Quaternion.Euler(-angle * Mathf.Rad2Deg * Dangling, 0f, 0f) * Down(side));
+        }
+
         // Where the palm carries something upright, seen from the shoulder.
         public static Vector3 Upright(float side, float length) => new Vector3(side * -0.01f, -length * 0.52f, length * 0.6f);
 

@@ -69,7 +69,7 @@ namespace PersonalAI.Tests
             executor.Completed += note;
             string wrong = "";
             int count = 0;
-            foreach (var (thing, place) in new[] { ("desk_book_1", "desk_edge"), ("desk_book_1", "desk_stack"), ("cup_1", "locker_edge"), ("cup_1", "counter_edge"), ("cup_1", "fridge_edge") })
+            foreach (var (thing, place) in new[] { ("desk_book_1", "desk_top"), ("desk_book_1", "desk_stack"), ("cup_1", "locker_top"), ("cup_1", "counter_top"), ("cup_1", "fridge_top") })
                 foreach (bool pick in new[] { true, false })
                 {
                     string name = $"{(pick ? "pick up" : "place")} {thing}{(pick ? "" : " at " + place)}", id = $"a{count++}";

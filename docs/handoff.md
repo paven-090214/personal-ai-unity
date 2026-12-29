@@ -1,6 +1,6 @@
 # 인계: 회전·출발·정지와 배치 영역
 
-> **진행 상태 (2026-12-29):** P0-1의 다리 겹침과 벌림까지 고쳤고 사용자가 영상을 보고 승인했다. 결과는 [done.md](done.md), 방식은 [design.md의 이동과 애니메이션](design.md#이동과-애니메이션)에 있다. 팔·허리·무릎(P0-3의 앞부분)도 2026-12-29에 승인받았다. 지금은 영역 배치를 만든다. 3절의 회전 원인과 4절의 1~3번은 2026-12-28 이전의 기록이다.
+> **진행 상태 (2026-12-29):** P0-1의 다리 겹침과 벌림까지 고쳤고 사용자가 영상을 보고 승인했다. 결과는 [done.md](done.md), 방식은 [design.md의 이동과 애니메이션](design.md#이동과-애니메이션)에 있다. 팔·허리·무릎(P0-3의 앞부분)도 2026-12-29에 승인받았다. 영역 배치와 물건 위치 조회도 구현했고, 사용자의 영상 승인을 기다린다. 새 자리로 갈 때 거의 옮기지 않고 도는 순간이 다시 생겨 남아 있다. 승인받으면 책 읽기로 간다. 3절의 회전 원인과 4절의 1~3번은 2026-12-28 이전의 기록이다.
 >
 > **지난 검토에서 나온 의견:** 다리가 서로 통과함(40초, 44초), 발을 지나치게 벌림(13초, 54초), 놓을 때 팔이 로봇 같음, 팔만으로 될 때도 허리와 무릎을 씀, 제자리 회전 코드가 남아 있음, 시험이 실제 모델을 쓰지 않음. 모두 고쳤고 승인받았다.
 
@@ -103,7 +103,7 @@ P0-1을 영상으로 승인받은 뒤 P0-3의 팔·허리·무릎, 영역 배치
 
 **놓을 자리**
 
-`RestPlace`는 넓이를 검사하지만 물건은 항상 중심에 놓는다. 시연 영상 59초의 옆걸음은 이 때문이다. 컵을 집은 자리 바로 앞에도 놓을 공간이 있었다.
+(2026-12-28의 기록이다. 지금은 면 전체에서 자리를 찾는다.) `RestPlace`는 넓이를 검사하지만 물건은 항상 중심에 놓는다. 시연 영상 59초의 옆걸음은 이 때문이다. 컵을 집은 자리 바로 앞에도 놓을 공간이 있었다.
 
 ## 4. 제안하는 방법
 
@@ -122,14 +122,16 @@ P0-1을 영상으로 승인받은 뒤 P0-3의 팔·허리·무릎, 영역 배치
 
 | 하려는 일 | 명령 |
 |---|---|
-| 자동 시험 (지금 177개) | `bash Private/Tools/test.sh copy <이름>`, 원본은 `orig` |
+| 자동 시험 (지금 194개) | `bash Private/Tools/test.sh copy <이름>`, 원본은 `orig` |
 | 전체 회귀 시험 | `bash Private/Tools/full.sh` |
 | 무작위 목적지 60곳씩 걷기 | `bash Private/Tools/roams.sh "1 2 3" [fps]` |
 | 다리 겹침과 발 간격 측정 | `python Private/Tools/legs.py -v <기록>` |
 | 전후 비교 영상 | `filmwalk.sh now`, `filmlegs.sh`(이전), `comparewalk.py <이전> <현재> <파일>` |
 | 숙임과 손의 속도·경로 측정 | `python Private/Tools/arms.py [-v] <기록>` |
 | 집기 10번을 돌리고 바로 측정 | `bash Private/Tools/armrep.sh ArmRepeatCheck_60 <반복 수>` |
-| 고른 자세와 이유 보기 | `bash Private/Tools/planpick.sh PlanRepeat_60` |
+| 고른 자세·자리와 이유, 계산 시간 보기 | `bash Private/Tools/planpick.sh PlanRepeat_60` |
+| 실패한 시험에서 무엇이 길을 막는지 보기 | `bash Private/Tools/failprobe.sh "<시험 이름>"` |
+| 계산한 손의 길과 실제 길 비교 | `bash Private/Tools/wayprobe.sh` |
 | 팔 전후 비교 영상 | `filmarms.sh now`, `filmarms.sh before`, `comparearms.py <이전> <현재> <파일>` |
 | 제자리 회전과 멈춤 측정 | `python Private/Tools/spots.py -v <기록>` |
 | 집기 반복 (30·60·120fps, 실제 창, 불규칙 간격) | `bash Private/Tools/rep.sh` |
@@ -138,7 +140,8 @@ P0-1을 영상으로 승인받은 뒤 P0-3의 팔·허리·무릎, 영역 배치
 | 사진 모아 보기 | `python Private/Tools/strip.py <기록> <이름> body,side,hand <처음> <끝> <장수>` |
 | 턴과 걸음 클립 만들기 | 검증 사본의 `KeiBuild.cs` (`Run`, `Steps`, `Pivots`, `All`) |
 
-- 팔 작업 직전은 `Private/Backup/2026-12-29/before-arms/`, 현재는 `arms/`, 다리 작업 직전은 `before-legs/`, 그 전은 `Private/Backup/2026-12-28/before-turns/`에 있다. 클립, 컨트롤러, 씬, Editor 스크립트, 도구, 위 표의 기록이 들어 있다. 코드는 Git에서 꺼낸다.
+- 로컬 씬의 놓을 면은 `desk_top`, `locker_top`, `counter_top`, `fridge_top`, `desk_stack`이다. 면 위의 소품에는 충돌체를 붙였다. 씬은 `GrabScene.Run`으로 만든다.
+- 영역 작업 직전은 `Private/Backup/2026-12-29/before-areas/`, 현재는 `areas/`, 팔 작업 직전은 `before-arms/`, 팔 작업 직후는 `arms/`, 다리 작업 직전은 `before-legs/`, 그 전은 `Private/Backup/2026-12-28/before-turns/`에 있다. 클립, 컨트롤러, 씬, Editor 스크립트, 도구, 위 표의 기록이 들어 있다. 코드는 Git에서 꺼낸다.
 - 캡처 원본은 `Private/Mocap/`이다. 걷다가 180° 도는 자료는 있지만 물러나는 걸음은 없다. 새 자료를 받으려면 출처와 라이선스를 확인하고 사용자에게 먼저 묻는다.
 - `reg.sh`는 전체 기록을 한 바이트씩 비교한다. 회전을 바꾸면 달라지는 것이 정상이다. 직선 보행은 `KeiCasual`과 출발·정지 클립이 그대로인지와 회전이 없는 구간(`near130`~`near320`)으로, 앉기는 앉기 시작한 뒤의 구간으로 비교하도록 바꿔야 한다.
 - 원본에서 시험하면 `ProjectSettings/ProjectSettings.asset`이 바뀐다. 시험 전에 깨끗했으면 `git checkout -- ProjectSettings/ProjectSettings.asset`으로 되돌린다.

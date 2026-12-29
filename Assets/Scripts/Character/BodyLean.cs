@@ -54,6 +54,8 @@ namespace PersonalAI.Character
                 return Quaternion.AngleAxis(Angle, twist * body.right);
             }
         }
+        // She has stood still long enough, and nothing bends her.
+        internal bool Settled => still >= StillTime && Share <= 0f;
         public bool Ready => isActiveAndEnabled && hips && spine && legs[5];
 
         private void Awake()

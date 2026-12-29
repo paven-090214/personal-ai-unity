@@ -19,6 +19,8 @@ namespace PersonalAI.Actions
         private bool arrived, handling, settled;
         // She gave up because she was told to, not because something went wrong.
         private bool stopped;
+        // From where she came to stand it does not work. The hand goes back and she looks for another place, once.
+        private bool again, retried;
         private ReachPlan reach;
         // From here on Kei looks at what she is going to use, in metres.
         private const float NoticeDistance = 2.2f;
@@ -39,12 +41,13 @@ namespace PersonalAI.Actions
                 if (holdId != null) refusal = "HandsFull";
                 else if (!target) refusal = SceneObject.Find(objectId) ? "NotGrabbable" : "UnknownObject";
                 else if (target.State != GrabState.Available) refusal = "ObjectTaken";
-                else refusal = hands.FindPick(target, false, out plan);
+                else refusal = hands.FindPick(target, From.Anywhere, out plan);
             }
             if (refusal != null) return new ActionResult(id, "pick_up", objectId, ActionStatus.Rejected, refusal, Posture);
             var accepted = Begin(id, "pick_up", objectId);
             thing = target;
             thing.Reserve(hands);
+            retried = false;
             Approach(plan);
             return accepted;
         }
@@ -58,12 +61,13 @@ namespace PersonalAI.Actions
             {
                 if (!Holding) refusal = "NotHolding";
                 else if (!target) refusal = "UnknownPlace";
-                else refusal = Unusable(target, false, out plan);
+                else refusal = hands.FindPlace(target, From.Anywhere, out plan);
             }
             if (refusal != null) return new ActionResult(id, "place", placeId, ActionStatus.Rejected, refusal, Posture);
             var accepted = Begin(id, "place", placeId);
             thing = Holding;
             place = target;
+            retried = false;
             Approach(plan);
             return accepted;
         }
@@ -76,27 +80,14 @@ namespace PersonalAI.Actions
             return hands && hands.Ready ? null : "MotionMissing";
         }
 
-        // Tells an occupied place from one that is only too far away.
-        private string Unusable(RestPlace target, bool stay, out ReachPlan plan)
-        {
-            plan = default;
-            if (target.Misplaced != null) return "UnsuitablePlace";
-            bool fits = false, clear = false;
-            for (float heading = 0f; heading < 360f && !clear; heading += 15f)
-            {
-                if (!target.Fits(Holding, target.Heading + heading)) continue;
-                fits = true;
-                clear = target.Clear(Holding, target.Heading + heading, transform);
-            }
-            return !fits ? "UnsuitablePlace" : !clear ? "PlaceBlocked" : hands.FindPlace(target, stay, out plan);
-        }
-
         private void Approach(ReachPlan plan)
         {
             noted = Now;
             reach = plan;
-            arrived = handling = settled = stopped = false;
+            arrived = handling = settled = stopped = again = false;
             if (type == "place") hands.Head(plan);
+            // She may still be on the way to another spot. That walk is given up, not the action.
+            command = 0;
             walker.Approach(plan.Stand, plan.Heading);
             command = walker.CommandId;
         }
@@ -126,15 +117,21 @@ namespace PersonalAI.Actions
 
         private bool CancelHands()
         {
-            if (GivenUp || handling && !hands.Withdraw()) return false;
+            if (GivenUp || handling && !again && !hands.Withdraw()) return false;
             stopped = true;
+            again = false;
             if (!arrived) walker.Cancel();
             return true;
         }
 
+        // Where the foot of the thing is, or where it is going to stand. Null when there is no such action.
+        public Pose? Aim => !Handling || !thing ? (Pose?)null : type != "place" ? thing.Foot : handling ? hands.Target : reach.Foot;
+        // The eyes go to the spot, not to the middle of the table.
+        private Vector3 Seen(SceneObject target) => target == place && place && Aim.HasValue ? Aim.Value.position + Vector3.up * (thing.Size.y * 0.5f) : target.SightPoint;
+
         // What Kei is about to take, or the place where she is about to put something, once she is near enough to see to it.
-        private SceneObject Ahead => !Handling || handling || GivenUp ? null :
-            Vector3.Distance(transform.position, Level(Now.position)) > NoticeDistance ? null : type == "place" ? place : thing;
+        private SceneObject Ahead => !Aim.HasValue || handling || GivenUp ? null :
+            Vector3.Distance(transform.position, Level(Aim.Value.position)) > NoticeDistance ? null : type == "place" ? place : thing;
 
         // The hand sets off while Kei takes her last step. Returns what went wrong.
         private string Handle()
@@ -142,7 +139,17 @@ namespace PersonalAI.Actions
             // Once she has it in her hand or has let go of it, it no longer matters where it was.
             if (handling && hands.Stage != HandStage.Reaching && hands.Stage != HandStage.Lowering) return null;
             string problem = Changed();
-            if (problem == null && handling && type == "place" && !place.Clear(thing, hands.Target.rotation.eulerAngles.y, transform)) problem = "PlaceBlocked";
+            if (problem == null && type == "place" && !place.Clear(thing, Aim.Value, transform))
+            {
+                if (settled) problem = "PlaceBlocked";
+                // Something else stands there now. There may be room beside it. Once the hand is on its way she sees to that when she
+                // stands.
+                else if (!handling && (problem = hands.FindPlace(place, arrived ? From.Here : From.Elsewhere, out var instead)) == null)
+                {
+                    if (arrived) reach = instead;
+                    else Approach(instead);
+                }
+            }
             if (problem != null) return problem;
             if (!handling && (arrived || walker.Settling))
             {
@@ -158,18 +165,38 @@ namespace PersonalAI.Actions
             return problem;
         }
 
+        // Once the hand is back she tries it from somewhere else. Returns why there is no such place.
+        private string Retry()
+        {
+            if (!hands.isActiveAndEnabled) return "Disabled";
+            if (!hands.Idle) return null;
+            ReachPlan plan = default;
+            string problem = Changed() ?? (type == "place" ? hands.FindPlace(place, From.Anywhere, out plan) :
+                thing.State != GrabState.Available ? "ObjectTaken" : hands.FindPick(thing, From.Anywhere, out plan));
+            if (problem != null) return problem;
+            if (type == "pick_up") thing.Reserve(hands);
+            Approach(plan);
+            return null;
+        }
+
         private void UpdateHands()
         {
-            if (Handling && !GivenUp)
+            if (Handling && again)
+            {
+                failure = Retry();
+                if (failure != null) again = false;
+            }
+            else if (Handling && !GivenUp)
             {
                 string problem = Handle();
-                if (problem != null && (!handling || hands.Withdraw(true)))
+                if (arrived && handling && !retried && (problem == "PathBlocked" || problem == "OutOfReach") && hands.Withdraw(true)) again = retried = true;
+                else if (problem != null && (!handling || hands.Withdraw(true)))
                 {
                     failure = problem;
                     if (!arrived) walker.Cancel();
                 }
             }
-            if (Handling && arrived && (handling ? !hands.Moving : GivenUp))
+            if (Handling && !again && arrived && (handling ? !hands.Moving : GivenUp))
             {
                 bool done = handling && (type == "place" ? !Holding : Holding);
                 if (!GivenUp && !done) failure = hands.isActiveAndEnabled ? hands.Failure ?? "ObjectGone" : "Disabled";
@@ -202,7 +229,8 @@ namespace PersonalAI.Actions
         {
             if (handling)
             {
-                stopped = hands.Withdraw() || stopped;
+                stopped = hands.Withdraw() || stopped || again;
+                again = false;
                 if (!arrived) walker.Cancel();
                 arrived = true;
                 return;

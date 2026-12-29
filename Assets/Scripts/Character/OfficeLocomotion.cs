@@ -73,7 +73,7 @@ namespace PersonalAI.Character
         // Closer headings are not worth taking steps for.
         private const float HeadingTolerance = 3f;
         // In front of something she uses, the hands make up for a few degrees more.
-        private const float ApproachTolerance = 18f;
+        internal const float ApproachTolerance = 18f;
         // From here on an approach may leave the usual area.
         private const float NearRange = 1.6f;
         private const float SettleDistance = 0.12f;

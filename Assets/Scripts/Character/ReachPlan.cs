@@ -22,9 +22,16 @@ namespace PersonalAI.Character
         // Where the elbow points, seen from the body.
         internal Vector3 Pole;
         internal float Cost;
+        // What speaks against putting it down just there.
+        internal float Against;
         // How far the hand goes up first on its way there and back, from 0 to 1. Only as much as what is in the way needs.
         internal float Lift, LiftBack;
+        // The direction in which she comes to the stand, or nothing.
+        internal Vector3 Arrival;
     }
+
+    // Where Kei may stand for it. While she walks she cannot do it just where she is.
+    public enum From { Here, Elsewhere, Anywhere }
 
     // Tries places round the item and picks the posture that is easiest for the back, the knees and the wrist.
     // Nothing about a certain table or thing is written down here.
@@ -42,8 +49,9 @@ namespace PersonalAI.Character
         // Up to some degrees the knees have nothing to do with it.
         private const float BackEffort = 24f * 24f, KneeEffort = 0.05f * 0.05f, KneesAlong = 0.003f, KneesFrom = 16f, FirstKnee = 8f;
         // The arm comes first. If there is a place from which it reaches the thing at ease on its own, or almost, no other place
-        // counts. After that she rather bends where she already stands than walks, up to this many degrees.
-        private const float Almost = 0.12f, BendsInPlace = 24f, Second = 50f, Third = 100f, EaseBack = 45f, EaseAside = 25f, EaseLength = 0.94f;
+        // counts. After that she rather bends where she already stands than walks, as long as it is not harder than this for the back
+        // and the knees together.
+        private const float Almost = 0.12f, BendsInPlace = 1f, Second = 50f, Third = 100f, EaseBack = 45f, EaseAside = 25f, EaseLength = 0.94f;
         // How far a wrist goes: to the back of the hand, to the inside, towards the little finger, and towards the thumb. And how
         // far the forearm rolls with the palm up and down.
         private const float WristBack = 50f, WristInside = 60f, WristOut = 35f, WristIn = 20f, PalmUp = 90f, PalmDown = 75f;
@@ -56,6 +64,7 @@ namespace PersonalAI.Character
         private const float LeastEdge = 30f;
         // The elbow hangs, near the body or a little away from it. With the palm up it is easier close to the ribs.
         private static readonly Vector3[] Poles = { new Vector3(0.02f, -0.85f, -0.5f), new Vector3(0.25f, -0.8f, -0.55f), new Vector3(0.6f, -0.7f, -0.4f) };
+        private static readonly Vector3[] RoughPoles = { Poles[1] };
         private const float RoundStep = 15f, LargestTurn = 180f, WalkedRound = 60f;
         // Half the thickness of the forearm and the hand, and how far the hand reaches past the palm.
         private const float ArmRadius = 0.03f, HandRadius = 0.014f, HandLength = 0.07f, ToKnuckles = 0.02f;
@@ -63,7 +72,7 @@ namespace PersonalAI.Character
         private const float Beside = 0.003f;
         // A way is looked at closely, and with some room to spare until shortly before the place. A lower one needs more of it.
         private static readonly float[] Lifts = { 0f, 0.25f, 0.5f, 0.75f, 1f }, Samples = { 0.04f, 0.09f, 0.14f, 0.18f, 0.22f, 0.26f, 0.3f, 0.38f, 0.45f, 0.52f, 0.6f, 0.68f, 0.75f, 0.82f, 0.9f, 1f };
-        private const float Spare = 0.012f, SpareHigh = 0.003f, SpareUntil = 0.8f;
+        private const float Spare = 0.012f, SpareHigh = 0.003f, SpareUntil = 0.8f, Sway = 0.006f, SwayUntil = 0.4f;
         private static readonly Collider[] touched = new Collider[16];
         private readonly BodyLean body;
         private readonly Arm left, right;
@@ -72,12 +81,27 @@ namespace PersonalAI.Character
         private Vector3 arrival;
         // Ways that cost this much more than the best one so far are left out.
         private const float Margin = 0.6f;
+        // Metres of walking that count as one.
+        private const float PerMetre = 8f;
+        // Metres by which another spot on the same surface may be further away for the same.
+        private const float Detour = 1.5f;
+        // From how many ways on they are looked at roughly first, what may be better after a closer look, and how many spots are then
+        // looked at at once and how often.
+        private const int Many = 300, Few = 4, Rounds = 6;
+        private const float RoughMargin = 1.5f, NearlyAsGood = 0.6f;
         private float spare, limit;
+        // How far in front of the shoulder a hand hangs in which she carries something.
+        public float Swing = 0.065f;
+        private bool rough;
         private readonly List<ReachPlan> found = new List<ReachPlan>(), blocked = new List<ReachPlan>();
         // How many different ways are tried, and what counts as nearly the same place. Metres and degrees.
-        private const int MostBlocked = 40;
-        // How much more a place with enough room may cost than one where something is close.
-        private const float RoomWorth = 1f;
+        private const int MostBlocked = 40, MostAtLast = 160;
+        // How much more a place with enough room may cost than one where something is close. Rather bend than brush against it.
+        private const float RoomWorth = 100f;
+        // The same for a way that goes up as far as it can, and for one that only works when she turns all the way.
+        private const float LiftWorth = 0.3f, SteadyWorth = 0.5f;
+        // In how many steps the turn that may be left is tried.
+        private const int Stances = 2;
         private const float Next = 0.12f, NextTurn = 20f;
 
         public ReachPlanner(BodyLean body, Arm left, Arm right, Transform carrier)
@@ -114,47 +138,90 @@ namespace PersonalAI.Character
             }
         }
 
-        // Every way to put it down with the hand that holds it. Flat is that hand's palm seen from the foot.
-        public static IEnumerable<ReachPlan> Rests(Grabbable item, RestPlace place, Pose flat, int grip, bool left, Transform carrier)
+        // Every way to put it down on one of the spots with the hand that holds it. Flat is that hand's palm seen from the foot.
+        // Nobody goes to the other end of a table when there is room at this one.
+        public static IEnumerable<ReachPlan> Rests(Grabbable item, List<RestSpot> spots, Pose flat, int grip, bool left, Vector3 from)
         {
-            for (float heading = 0f; heading < 360f; heading += RoundStep)
-            {
-                if (!place.Fits(item, place.Heading + heading) || !place.Clear(item, place.Heading + heading, carrier)) continue;
+            float nearest = float.PositiveInfinity;
+            foreach (var spot in spots) nearest = Mathf.Min(nearest, Flat(spot.Foot.position - from));
+            foreach (var spot in spots)
                 foreach (float slope in SlopesOf(item.Grips[grip]))
-                    yield return new ReachPlan { Grip = grip, Left = left, Foot = place.Stand(place.Heading + heading), Flat = flat, Slope = slope };
-            }
+                    yield return new ReachPlan { Grip = grip, Left = left, Foot = spot.Foot, Flat = flat, Slope = slope, Against = spot.Cost + (Flat(spot.Foot.position - from) - nearest) / Detour };
         }
 
         // The best way from where Kei stands now, or from anywhere she can walk to.
         // "OutOfReach", "PathBlocked" or "Unreachable" when there is none.
-        public string Choose(Grabbable item, IEnumerable<ReachPlan> ways, Pose now, bool stay, out ReachPlan best)
+        public string Choose(Grabbable item, IEnumerable<ReachPlan> ways, Pose now, From from, out ReachPlan best)
         {
-            // Nearly always one of the easiest ways is free. The others are only worked out when none is.
             var options = new List<ReachPlan>(ways);
-            string problem = Choose(item, options, now, stay, Margin, out best);
-            return problem == null || problem == "OutOfReach" ? problem : Choose(item, options, now, stay, float.PositiveInfinity, out best);
+            for (int i = 0; i < options.Count; i++)
+            {
+                var way = options[i];
+                way.Palm = ReachPath.Grasp(item, item.Grips[way.Grip], way.Foot, way.Flat, way.Slope, 1f, out _);
+                way.First = ReachPath.Grasp(item, item.Grips[way.Grip], way.Foot, way.Flat, way.Slope, 0f, out _);
+                options[i] = way;
+            }
+            if (options.Count <= Many) return ChooseFrom(item, options, now, from, out best);
+            // A large surface has hundreds of spots. First only those that nothing much speaks against, which are the near ones.
+            float least = float.PositiveInfinity;
+            foreach (var way in options) least = Mathf.Min(least, way.Against);
+            string problem = ChooseSpot(item, options.FindAll(way => way.Against <= least + NearlyAsGood), now, from, out best);
+            return problem == null ? null : ChooseSpot(item, options, now, from, out best);
         }
 
-        private string Choose(Grabbable item, List<ReachPlan> ways, Pose now, bool stay, float margin, out ReachPlan best)
+        // A rough look tells the good spots, and only a few of them are looked at closely.
+        private string ChooseSpot(Grabbable item, List<ReachPlan> ways, Pose now, From from, out ReachPlan best)
+        {
+            Look(item, ways, now, from, RoughMargin, true);
+            found.Sort((a, b) => a.Cost.CompareTo(b.Cost));
+            var spots = new List<ReachPlan>();
+            foreach (var plan in found)
+                if (spots.Count < Few * Rounds && !spots.Exists(spot => spot.Foot == plan.Foot)) spots.Add(plan);
+            string problem = "OutOfReach";
+            best = default;
+            float least = float.PositiveInfinity;
+            for (int i = 0; i < spots.Count && spots[i].Cost < least; i += Few)
+            {
+                var few = spots.GetRange(i, Mathf.Min(Few, spots.Count - i));
+                string answer = ChooseFrom(item, ways.FindAll(way => few.Exists(spot => spot.Foot == way.Foot)), now, from, out var plan);
+                if (answer == null && plan.Cost < least)
+                {
+                    least = plan.Cost;
+                    best = plan;
+                }
+                if (answer != "OutOfReach") problem = answer;
+            }
+            return least < float.PositiveInfinity ? null : problem;
+        }
+
+        private string ChooseFrom(Grabbable item, List<ReachPlan> ways, Pose now, From from, out ReachPlan best)
+        {
+            // Nearly always one of the easiest ways is free. The others are only worked out when none is.
+            string problem = Choose(item, ways, now, from, Margin, out best);
+            return problem == null || problem == "OutOfReach" ? problem : Choose(item, ways, now, from, float.PositiveInfinity, out best);
+        }
+
+        // Finds the postures for all these ways, from where she stands and from places round them.
+        private void Look(Grabbable item, List<ReachPlan> ways, Pose now, From from, float margin, bool roughly)
         {
             found.Clear();
+            rough = roughly;
             spare = margin;
             limit = float.PositiveInfinity;
-            best = default;
-            bool begun = false;
             arrival = Vector3.zero;
-            foreach (var option in ways)
+            float facing = now.rotation.eulerAngles.y;
+            // First from where she stands. On a large surface there is nearly always a spot in front of her, and then the others
+            // are not worth a walk.
+            if (from != From.Elsewhere)
+                foreach (var way in ways) Try(way, now.position, facing, now, found);
+            if (from == From.Here) return;
+            int stride = rough ? 2 : 1;
+            var last = Vector3.positiveInfinity;
+            foreach (var way in ways)
             {
-                var way = option;
-                var grip = item.Grips[way.Grip];
-                way.Palm = ReachPath.Grasp(item, grip, way.Foot, way.Flat, way.Slope, 1f, out _);
-                way.First = ReachPath.Grasp(item, grip, way.Foot, way.Flat, way.Slope, 0f, out _);
-                float facing = now.rotation.eulerAngles.y;
-                Try(way, now.position, facing, now, found);
-                if (stay) continue;
-                if (!begun) arrival = WalkRoute.Arrival(now.position, way.Foot.position);
-                begun = true;
-                for (float turned = RoundStep; turned <= LargestTurn; turned += RoundStep)
+                if (way.Against + Mathf.Max(0f, Flat(way.Foot.position - now.position) - LastStep) / PerMetre > limit) continue;
+                if (way.Foot.position != last) arrival = WalkRoute.Arrival(now.position, last = way.Foot.position);
+                for (float turned = RoundStep; from == From.Anywhere && turned <= LargestTurn; turned += RoundStep * stride)
                 {
                     Try(way, now.position, facing + turned, now, found);
                     Try(way, now.position, facing - turned, now, found);
@@ -164,43 +231,57 @@ namespace PersonalAI.Character
                 // A hand that points straight down can come from every side.
                 if (ahead.magnitude < 0.3f) ahead = now.rotation * Vector3.forward;
                 float straight = Quaternion.LookRotation(ahead).eulerAngles.y;
-                foreach (float aside in grip.kind == GripKind.Edge ? AsideEdge : Aside)
+                var sides = item.Grips[way.Grip].kind == GripKind.Edge ? AsideEdge : Aside;
+                for (int i = 0; i < sides.Length; i++)
                 {
-                    var turn = Quaternion.Euler(0f, straight + aside, 0f);
-                    foreach (float across in Across)
-                        for (float away = FirstStep; away < LastStep; away += Step)
+                    // Every other angle, to both sides.
+                    if (rough && (i + 1) / 2 % 2 == 1) continue;
+                    var turn = Quaternion.Euler(0f, straight + sides[i], 0f);
+                    for (int j = 0; j < Across.Length; j += stride)
+                        for (float away = FirstStep; away < LastStep; away += Step * stride)
                         {
-                            var stand = way.Palm.position - turn * new Vector3(arm.Side * across, 0f, away);
+                            var stand = way.Palm.position - turn * new Vector3(arm.Side * Across[j], 0f, away);
                             stand.y = now.position.y;
-                            Try(way, stand, straight + aside, now, found);
+                            Try(way, stand, straight + sides[i], now, found);
                         }
                 }
             }
+        }
+
+        private string Choose(Grabbable item, List<ReachPlan> ways, Pose now, From from, float margin, out ReachPlan best)
+        {
+            best = default;
+            Look(item, ways, now, from, margin, false);
             if (found.Count == 0) return "OutOfReach";
             found.Sort((a, b) => a.Cost.CompareTo(b.Cost));
             Physics.SyncTransforms();
-            bool free = false, tight = false;
-            ReachPlan second = default;
+            bool free = false, any = false;
+            float least = float.PositiveInfinity;
             blocked.Clear();
-            for (int i = 0; i < found.Count && blocked.Count < MostBlocked; i++)
+            for (int i = 0; i < found.Count && blocked.Count < (float.IsInfinity(margin) ? MostAtLast : MostBlocked); i++)
             {
-                best = found[i];
-                if (tight && best.Cost > second.Cost + RoomWorth) break;
-                if (Blocked(best)) continue;
-                bool there = Free(ref best, item, out bool roomy);
-                if (!there || !roomy) blocked.Add(best);
-                // Where it is narrow, another place may have more room.
-                if (!there || !roomy && tight) continue;
+                var plan = found[i];
+                if (plan.Cost >= least) break;
+                if (Blocked(plan)) continue;
+                bool there = Free(ref plan, item, out bool roomy);
+                // Where it is narrow or the hand has to go up and over something, another place may be better.
+                if (!there || !roomy || plan.Lift > 0f) blocked.Add(plan);
+                if (!there) continue;
                 free = true;
-                if (!stay && best.Stand != now.position && !WalkRoute.Measure(now.position, best.Stand, out _, out _, true)) continue;
-                if (roomy) return null;
-                tight = true;
-                second = best;
+                float whole = plan.Cost + (roomy ? 0f : RoomWorth) + plan.Lift * LiftWorth;
+                if (whole >= least) continue;
+                whole += (1f - Steady(plan, item)) * SteadyWorth;
+                if (whole >= least) continue;
+                if (from != From.Here && plan.Stand != now.position && !WalkRoute.Measure(now.position, plan.Stand, out _, out _, true)) continue;
+                any = true;
+                least = whole;
+                best = plan;
             }
-            best = second;
-            if (tight) return null;
+            if (any) return null;
             return free ? "Unreachable" : "PathBlocked";
         }
+
+        private static float Flat(Vector3 way) => Vector3.ProjectOnPlane(way, Vector3.up).magnitude;
 
         // Places next to each other are reached the same way. What is in the way of one is in the way of the other.
         private bool Blocked(ReachPlan plan)
@@ -217,6 +298,7 @@ namespace PersonalAI.Character
         {
             float lift = plan.Lift;
             found.Clear();
+            rough = false;
             limit = float.PositiveInfinity;
             arrival = Vector3.zero;
             Try(plan, now.position, now.rotation.eulerAngles.y, now, found);
@@ -240,11 +322,11 @@ namespace PersonalAI.Character
             // Getting there counts too, and arriving from the front more than having to go round. For a few centimetres it is not
             // worth walking.
             var path = Vector3.ProjectOnPlane(stand - now.position, Vector3.up);
-            float start = Mathf.Abs(seen.x * arm.Side - 0.14f) * 2f + path.magnitude / 8f + Mathf.Abs(Mathf.DeltaAngle(now.rotation.eulerAngles.y, heading)) / 90f * Mathf.Exp(-path.magnitude) +
+            float start = way.Against + Mathf.Abs(seen.x * arm.Side - 0.14f) * 2f + path.magnitude / PerMetre + Mathf.Abs(Mathf.DeltaAngle(now.rotation.eulerAngles.y, heading)) / 90f * Mathf.Exp(-path.magnitude) +
                 (here ? 0f : path.magnitude < OfficeLocomotion.ShuffleRange ? 0.6f : 2f * Mathf.Exp(-path.magnitude)) + (way.Left ? 0.1f : 0f) +
                 Coming(turn * Vector3.forward);
             if (start > limit || !here && !WalkRoute.Contains(stand, true)) return;
-            for (float angle = 0f; angle <= deepest && angle * angle / BackEffort < Mathf.Min(best, limit - start); angle += BendStep)
+            for (float angle = 0f; angle <= deepest && angle * angle / BackEffort < Mathf.Min(best, limit - start); angle += rough ? BendStep * 2f : BendStep)
             {
                 var bend = new Bend { forward = angle, turn = angle == 0f ? 0f : -arm.Side * Mathf.Min(14f, 5f + angle * 0.3f) };
                 var shoulder = Reaching(stand, turn, bend, arm, wrist, first, out var other);
@@ -262,7 +344,7 @@ namespace PersonalAI.Character
                 var span = wrist - shoulder;
                 float length = span.magnitude;
                 if (length < arm.Length * Closest) break;
-                foreach (var pole in Poles)
+                foreach (var pole in rough ? RoughPoles : Poles)
                 {
                     var side = new Vector3(pole.x * arm.Side, pole.y, pole.z).normalized;
                     var elbow = arm.Elbow(shoulder, wrist, turn * side);
@@ -274,7 +356,7 @@ namespace PersonalAI.Character
                     float cost = effort + Mathf.Max(0f, Mathf.Abs(back) - 15f) / 20f + Mathf.Max(0f, Mathf.Abs(out1) - 12f) / 20f +
                         Mathf.Max(0f, Mathf.Abs(roll) - 40f) / 30f +
                         Mathf.Max(0f, length / arm.Length - Stretched) * 6f + Mathf.Abs(pole.x - 0.25f) * 0.4f;
-                    if (here && angle <= BendsInPlace) cost += effort > Almost ? Second : 0f;
+                    if (here && effort <= BendsInPlace) cost += effort > Almost ? Second : 0f;
                     else if (here || angle > 0f || bend.down > 0f || Mathf.Abs(back) > EaseBack || Mathf.Abs(out1) > EaseAside || length > arm.Length * EaseLength) cost += Third;
                     if (cost >= best) continue;
                     best = cost;
@@ -283,6 +365,7 @@ namespace PersonalAI.Character
                     way.Bend = bend;
                     way.Pole = side;
                     way.Cost = start + cost;
+                    way.Arrival = here ? Vector3.zero : arrival;
                 }
             }
             if (best == float.PositiveInfinity) return;
@@ -328,6 +411,22 @@ namespace PersonalAI.Character
             return plan.LiftBack <= 1f;
         }
 
+        // Kei often stops before she has turned all the way. The hand has to get there and back from such a stance as well. Returns
+        // for how much of the turn that may be left it does.
+        private float Steady(ReachPlan plan, Grabbable item)
+        {
+            if (plan.Arrival == Vector3.zero) return 1f;
+            float left = Mathf.DeltaAngle(plan.Heading, Quaternion.LookRotation(plan.Arrival).eulerAngles.y);
+            left = Mathf.Clamp(left, -OfficeLocomotion.ApproachTolerance, OfficeLocomotion.ApproachTolerance);
+            for (int i = 1; i <= Stances; i++)
+            {
+                var stance = plan;
+                stance.Heading = Mathf.Repeat(plan.Heading + left * i / Stances, 360f);
+                if (!Free(ref stance, item, out _)) return (i - 1f) / Stances;
+            }
+            return 1f;
+        }
+
         // Infinite when every way goes through something.
         private float Lowest(ReachPlan plan, Grabbable item, bool held, float kept, out bool roomy)
         {
@@ -364,7 +463,7 @@ namespace PersonalAI.Character
                 var near = new Pose(shoulder + turn * new Vector3(arm.Side * (held ? 0.1f : 0.05f), -arm.Length * (held ? 1.05f : 1f), held ? 0.065f : 0.04f), turn * ReachPath.Down(arm.Side));
                 if (hanging)
                 {
-                    near = ReachPath.Loaded(near, plan.Flat, kind);
+                    near = ReachPath.Loaded(ReachPath.Hanging(shoulder, turn, arm.Side, arm.Length, Swing), plan.Flat, kind);
                     float changed = Mathf.SmoothStep(0f, 1f, (item.State == GrabState.Held ? share : 1f - share) * ReachPath.SlopedBy);
                     seen = ReachPath.Sloped(plan.Flat, item.State == GrabState.Held ? Mathf.Lerp(carriedSlope, plan.Slope, changed) : Mathf.Lerp(plan.Slope, carriedSlope, changed), kind).See(Pose.identity);
                 }
@@ -393,7 +492,9 @@ namespace PersonalAI.Character
                 if (held && share < 1f)
                 {
                     var foot = palm.In(seen);
-                    int count = Physics.OverlapBoxNonAlloc(foot.position + foot.rotation * Vector3.up * (item.Size.y * 0.5f), item.Size * 0.5f + Vector3.one * (room - 0.004f),
+                    // Her last step may still sway what she brings along beside her.
+                    float around = spacious && item.State == GrabState.Held && share < SwayUntil ? Mathf.Max(room, Sway) : room;
+                    int count = Physics.OverlapBoxNonAlloc(foot.position + foot.rotation * Vector3.up * (item.Size.y * 0.5f), item.Size * 0.5f + Vector3.one * (around - 0.004f),
                         touched, foot.rotation, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
                     if (!Free(count, item)) return false;
                 }

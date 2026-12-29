@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using PersonalAI.Interactions;
 using UnityEngine;
@@ -39,9 +40,7 @@ namespace PersonalAI.Character
         // From hip to knee.
         private const float LapPlace = 0.6f;
         // The hand keeps this much of its swing while something hangs from it, and while it carries something level.
-        private const float Swing = 0.6f, LevelSwing = 0.12f;
-        // What hangs from it turns along with this share of the swing of the arm.
-        private const float Dangling = 0.55f;
+        private const float Swing = 0.6f, LevelSwing = 0.12f, SwingChange = 3f;
         // The elbow takes up this share of the up and down of the steps, but no more than so many metres, so that a cup stays calm.
         // How quickly that follows when the shoulder stays higher or lower, per second.
         private const float Calm = 0.6f, LargestCalm = 0.025f, CalmChange = 2.5f;
@@ -74,6 +73,7 @@ namespace PersonalAI.Character
         private ReachPlan plan;
         private Grip grip;
         private RestPlace goal;
+        private readonly List<RestSpot> spots = new List<RestSpot>();
         // The palm seen from the foot of the item without a slope, and the other hand's palm.
         private Pose flat, helping;
         // The hand in the last picture and where the way back began, seen from the body, and by how much it is off its line.
@@ -81,6 +81,8 @@ namespace PersonalAI.Character
         private Pose off, home;
         // Where the thing is going to stand next.
         private Pose next;
+        // The surfaces to which both places belong, or null.
+        private RestPlace beside, ahead;
         // How far what is carried gives way to other things, and how fast that changes, in metres per second.
         private Vector3 aside;
         private const float AsideChange = 0.5f;
@@ -134,10 +136,14 @@ namespace PersonalAI.Character
         private Pose Here => new Pose(body.position, body.rotation);
 
         // Whether and how Kei could take it, from where she stands or from anywhere. Returns why not.
-        public string FindPick(Grabbable thing, bool stay, out ReachPlan found) => planner.Choose(thing, ReachPlanner.Grips(thing), Here, stay, out found);
+        public string FindPick(Grabbable thing, From from, out ReachPlan found) => planner.Choose(thing, ReachPlanner.Grips(thing), Here, from, out found);
 
-        public string FindPlace(RestPlace place, bool stay, out ReachPlan found) =>
-            planner.Choose(item, ReachPlanner.Rests(item, place, flat, plan.Grip, arm.Left, body), Here, stay, out found);
+        // Where on it and how Kei could put down what she holds. Returns why not.
+        public string FindPlace(RestPlace place, From from, out ReachPlan found)
+        {
+            found = default;
+            return place.Spots(item, body, spots) ?? planner.Choose(item, ReachPlanner.Rests(item, spots, flat, plan.Grip, arm.Left, body.position), Here, from, out found);
+        }
 
         // Both begin while Kei takes her last step or once she stands. Arrive has to follow before the fingers close or open.
         public bool PickUp(Grabbable thing, ReachPlan found)
@@ -172,7 +178,11 @@ namespace PersonalAI.Character
         }
 
         // Kei sets off to put it down there.
-        public void Head(ReachPlan found) => next = found.Foot;
+        public void Head(ReachPlan found)
+        {
+            next = found.Foot;
+            ahead = RestPlace.Under(next.position);
+        }
 
         public bool Place(RestPlace place, ReachPlan found)
         {
@@ -189,12 +199,12 @@ namespace PersonalAI.Character
         {
             if (!Moving || Stage != HandStage.Reaching && Stage != HandStage.Lowering) return "BodyInUse";
             var found = plan;
-            if (!planner.Again(ref found, Here, item))
+            if (goal && Stage == HandStage.Lowering && !goal.Clear(item, plan.Foot, body) || !planner.Again(ref found, Here, item))
             {
                 // The hand is on its way already, so another one cannot help.
                 string problem = Stage == HandStage.Reaching ?
-                    planner.Choose(item, ReachPlanner.Grips(item).Where(way => way.Left == arm.Left && way.Grip == plan.Grip), Here, true, out found) :
-                    FindPlace(goal, true, out found);
+                    planner.Choose(item, ReachPlanner.Grips(item).Where(way => way.Left == arm.Left && way.Grip == plan.Grip), Here, From.Here, out found) :
+                    FindPlace(goal, From.Here, out found);
                 if (problem != null) return problem;
             }
             if (!motor.Take(this)) return "BodyInUse";
@@ -218,6 +228,7 @@ namespace PersonalAI.Character
         {
             plan = found;
             next = plan.Foot;
+            beside = ahead = RestPlace.Under(next.position);
             lean.Goal = plan.Bend;
             Missed = 0f;
             Failure = null;
@@ -365,11 +376,11 @@ namespace PersonalAI.Character
             if (hanging)
             {
                 float swing = Vector3.Dot(clip.palm.position - shoulder, body.forward) * Swing;
-                float angle = Mathf.Atan2(swing, arm.Length);
-                var place = shoulder + turn * new Vector3(arm.Side * 0.1f, -arm.Length * 1.05f * Mathf.Cos(angle), swing);
+                // The planner has to know how it hangs while she stands.
+                if (lean.Settled) planner.Swing = Mathf.Lerp(planner.Swing, swing, SwingChange * Time.deltaTime);
                 carried = new Hold
                 {
-                    palm = Loaded(new Pose(place, turn * Quaternion.Euler(-angle * Mathf.Rad2Deg * Dangling, 0f, 0f) * ReachPath.Down(arm.Side))),
+                    palm = Loaded(ReachPath.Hanging(shoulder, turn, arm.Side, arm.Length, swing)),
                     pole = new Vector3(arm.Side * 0.3f, 0f, -1f).normalized,
                     own = 1f
                 };
@@ -381,7 +392,7 @@ namespace PersonalAI.Character
                 shoulder.y += (steady - high) * Calm;
                 carried = Level(shoulder + turn * (ReachPath.Upright(arm.Side, arm.Length) + Vector3.forward * swing), ReachPath.UprightTurn);
                 float height = carried.palm.In(Foot(ReachPath.CarriedSlope(grip.kind))).position.y;
-                raised = Mathf.MoveTowards(raised, Mathf.Max(Above(plan.Foot.position, height), Above(next.position, height)), RaiseChange * Time.deltaTime);
+                raised = Mathf.MoveTowards(raised, Mathf.Max(Above(plan.Foot.position, beside, height), Above(next.position, ahead, height)), RaiseChange * Time.deltaTime);
                 carried.palm.position += Vector3.up * raised;
             }
             if (lap <= 0f) return carried;
@@ -392,10 +403,10 @@ namespace PersonalAI.Character
             return mixed;
         }
 
-        // How much higher something at this height has to be while Kei is beside that place.
-        private float Above(Vector3 place, float height)
+        // How much higher something at this height has to be while Kei is beside that place, or beside the edge of its surface.
+        private float Above(Vector3 place, RestPlace surface, float height)
         {
-            float far = Vector3.ProjectOnPlane(place - body.position, Vector3.up).magnitude;
+            float far = Vector3.ProjectOnPlane((surface ? surface.Nearest(body.position) : place) - body.position, Vector3.up).magnitude;
             return Mathf.Max(0f, place.y + ReachPath.OverPlace - height) * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(BesidePlace, AwayFromPlace, far)));
         }
 
