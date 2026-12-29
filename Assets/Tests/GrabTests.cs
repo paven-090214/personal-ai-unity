@@ -13,7 +13,7 @@ using UnityEngine.TestTools;
 namespace PersonalAI.Tests
 {
     // Picking things up and putting them down, with bare bones instead of a model. Contact and looks are checked separately.
-    public sealed class GrabTests : WalkingRoom
+    public sealed partial class GrabTests : WalkingRoom
     {
         // The last two are held as in the office: under an edge, and by a handle.
         public enum Shape { Book, Cup, Flat, Mug }

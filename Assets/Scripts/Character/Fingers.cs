@@ -18,7 +18,7 @@ namespace PersonalAI.Character
         // The pad of the thumb, as a share of its last part, and how far it stands off before it closes.
         private const float Pad = 0.6f, ThumbOpen = 0.02f;
         // The three joints of a finger in a hand that is about to take something.
-        private static readonly Vector3 Relaxed = new Vector3(12f, 22f, 14f), Straight = new Vector3(-10f, 10f, 0f);
+        private static readonly Vector3 Relaxed = new Vector3(12f, 22f, 14f), Straight = new Vector3(-10f, 10f, 0f), Stroking = new Vector3(0f, 8f, 8f);
         private const float LargestBase = 90f, LargestMiddle = 110f, LargestLast = 75f;
         private static readonly float[] LastShares = { 0.15f, 0.6f, 1f };
 
@@ -60,13 +60,47 @@ namespace PersonalAI.Character
         // It is worked out one finger at a time.
         public void Fit(Grabbable item, Grip grip, Pose foot, Pose[] way = null, Pose[] ground = null)
         {
+            Pose? thumb = grip.thumb ? item.Foot.See(new Pose(grip.thumb.position, grip.thumb.rotation)) : (Pose?)null;
             for (int i = 1; i < 5; i++)
             {
                 int finger = i;
                 if (Has(finger)) work.Enqueue(() => FitFinger(item, grip.kind, foot, way, ground, finger));
             }
-            if (Has(0)) work.Enqueue(() => FitThumb(item, grip, foot, way));
+            if (Has(0)) work.Enqueue(() => FitThumb(item, thumb, foot, way));
         }
+
+        // How the fingers lie on something flat with its foot there, under it or over it, and the pad of the thumb at a place that is
+        // seen from the foot. The answer is filled in finger by finger, as with the others.
+        public Quaternion[] Lie(ISolid thing, Pose foot, Pose thumb)
+        {
+            var result = new Quaternion[15];
+            Copy(result);
+            for (int i = 1; i < 5; i++)
+            {
+                int finger = i;
+                if (Has(finger)) work.Enqueue(() => Turn(finger, Close(thing, GripKind.Edge, foot, finger), result));
+            }
+            if (Has(0)) work.Enqueue(() =>
+            {
+                var place = foot.In(thumb);
+                var away = place.rotation * Vector3.up;
+                Thumb(place.position + away * ThumbThick[2], away, result);
+            });
+            return result;
+        }
+
+        // A flat hand that strokes over something, a little bent.
+        public Quaternion[] Flat()
+        {
+            var result = new Quaternion[15];
+            Copy(result);
+            for (int finger = 1; finger < 5; finger++)
+                if (Has(finger)) Turn(finger, Stroking, result);
+            if (Has(0)) Thumb(at[3] + new Vector3(-side * 0.022f, -0.012f, 0.004f), new Vector3(-side, 0f, 0f), result);
+            return result;
+        }
+
+        public bool Working => work.Count > 0;
 
         // A new thing. What was still to be worked out for another one no longer matters.
         public void Forget() => work.Clear();
@@ -81,7 +115,7 @@ namespace PersonalAI.Character
             }
         }
 
-        private void FitFinger(Grabbable item, GripKind kind, Pose foot, Pose[] way, Pose[] ground, int finger)
+        private void FitFinger(ISolid item, GripKind kind, Pose foot, Pose[] way, Pose[] ground, int finger)
         {
             var bend = Close(item, kind, foot, finger);
             Turn(finger, bend, way == null ? carrying : taking);
@@ -97,13 +131,13 @@ namespace PersonalAI.Character
             }
         }
 
-        private void FitThumb(Grabbable item, Grip grip, Pose foot, Pose[] way)
+        private void FitThumb(ISolid item, Pose? thumb, Pose foot, Pose[] way)
         {
             // Where the thumb goes, and away from the thing there.
             Vector3 point, away;
-            if (grip.thumb)
+            if (thumb is Pose seen)
             {
-                var place = foot.In(item.Foot.See(new Pose(grip.thumb.position, grip.thumb.rotation)));
+                var place = foot.In(seen);
                 point = place.position;
                 away = place.rotation * Vector3.up;
             }
@@ -121,14 +155,14 @@ namespace PersonalAI.Character
                 for (int i = 0; i < closing.Length; i++) closing[i][joint] = Quaternion.Slerp(open[joint], taking[joint], (i + 1f) / (closing.Length + 1f));
         }
 
-        private static Vector3 Surface(Grabbable item, Pose foot, Vector3 from)
+        private static Vector3 Surface(ISolid item, Pose foot, Vector3 from)
         {
             var towards = (foot.In(new Pose(Vector3.up * item.Size.y * 0.5f, Quaternion.identity)).position - from).normalized;
             for (int i = 0; i < 12; i++) from += towards * Distance(item, foot, from);
             return from;
         }
 
-        private static float Distance(Grabbable item, Pose foot, Vector3 point) => item.Distance(Quaternion.Inverse(foot.rotation) * (point - foot.position));
+        private static float Distance(ISolid item, Pose foot, Vector3 point) => item.Distance(Quaternion.Inverse(foot.rotation) * (point - foot.position));
 
         // Degrees at the three joints, one after the other.
         private void Lay(int finger, Vector3 bend)
@@ -143,7 +177,7 @@ namespace PersonalAI.Character
             }
         }
 
-        private Vector3 Close(Grabbable item, GripKind kind, Pose foot, int finger)
+        private Vector3 Close(ISolid item, GripKind kind, Pose foot, int finger)
         {
             return Search(null, bend =>
             {
@@ -171,7 +205,7 @@ namespace PersonalAI.Character
         }
 
         // As it is wanted, and more open where that is needed to come in without touching anything on the way.
-        private Vector3 Opened(Grabbable item, Pose[] way, Pose[] ground, int finger, Vector3 wanted, Vector3? next)
+        private Vector3 Opened(ISolid item, Pose[] way, Pose[] ground, int finger, Vector3 wanted, Vector3? next)
         {
             float Touching(Vector3 bend, float room)
             {
@@ -200,7 +234,7 @@ namespace PersonalAI.Character
         private static float Square(float value) => value * value;
 
         // Whether the finger goes through the opening of a handle.
-        private bool Through(Grabbable item, Pose foot)
+        private bool Through(ISolid item, Pose foot)
         {
             var back = Quaternion.Inverse(foot.rotation);
             for (int i = 1; i < 3; i++)
@@ -334,16 +368,36 @@ namespace PersonalAI.Character
             float step = Mathf.Clamp01(closed) * (closing.Length + 1f);
             int before = Mathf.Min((int)step, closing.Length);
             Quaternion[] near = before == 0 ? open : closing[before - 1], next = before == closing.Length ? null : closing[before];
-            if (!changed)
-            {
-                changed = true;
-                for (int i = 0; i < joints.Length; i++)
-                    if (joints[i]) posed[i] = joints[i].localRotation;
-            }
+            Keep();
             for (int i = 0; i < joints.Length; i++)
                 if (joints[i] && Has(i / 3))
                     joints[i].localRotation = Quaternion.Slerp(joints[i].localRotation,
                         Quaternion.Slerp(near[i], next == null ? Quaternion.Slerp(taking[i], carrying[i], carried) : next[i], step - before), share);
+        }
+
+        // Shows them the same way, given for every joint. The first call keeps what the clip had.
+        public void Set(Quaternion[] now)
+        {
+            Keep();
+            for (int i = 0; i < joints.Length; i++)
+                if (joints[i] && Has(i / 3)) joints[i].localRotation = now[i];
+        }
+
+        // As they are now, as the clip has them, or as they hold what is carried.
+        public void Copy(Quaternion[] into)
+        {
+            for (int i = 0; i < joints.Length; i++)
+                if (joints[i]) into[i] = joints[i].localRotation;
+        }
+
+        public Quaternion[] Carrying => carrying;
+
+        private void Keep()
+        {
+            if (changed) return;
+            changed = true;
+            for (int i = 0; i < joints.Length; i++)
+                if (joints[i]) posed[i] = joints[i].localRotation;
         }
 
         // Puts back what the clip had, before it moves the fingers again.

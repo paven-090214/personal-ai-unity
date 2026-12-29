@@ -111,6 +111,11 @@ namespace PersonalAI.Actions
                 StopHands();
                 return;
             }
+            if (InBook)
+            {
+                StopBook();
+                return;
+            }
             // On the way to a seat. Once Kei is sitting down she finishes, and the outcome follows when this is enabled again.
             if (!Busy || sitting) return;
             walker.Cancel();
@@ -152,6 +157,8 @@ namespace PersonalAI.Actions
         {
             string refusal = Refusal(id);
             if (refusal == null && Posture != Posture.Sitting) refusal = "NotSitting";
+            // Both hands are on the open book.
+            else if (refusal == null && hands && hands.Reading) refusal = "Reading";
             else if (refusal == null && !(motion.RoomToStand && seat && seat.Clear(transform))) refusal = "NoRoomToStand";
             if (refusal != null) return new ActionResult(id, "stand", null, ActionStatus.Rejected, refusal, Posture);
             var accepted = Begin(id, "stand", seat ? seat.Id : null);
@@ -227,7 +234,7 @@ namespace PersonalAI.Actions
             else if (held) Interrupted?.Invoke(new ActionResult(sightId, "look_at", sightName, ActionStatus.Failed, reason, Posture));
         }
 
-        private void AimEyes() => gaze.LookAt(Watched ? Seen(Watched) : (Vector3?)null);
+        private void AimEyes() => gaze.LookAt(Watched ? Seen(Watched) : Page);
 
         private void StopTurning()
         {
@@ -249,9 +256,10 @@ namespace PersonalAI.Actions
                 if (!same) AimEyes();
             }
             if (Watched) gaze.Follow(Seen(Watched));
+            else FollowBook();
             if (lookId == null) return;
             if (!gaze.Ready) StopLooking(ActionStatus.Failed, "MotionMissing");
-            else if (lookType == "look_ahead" ? gaze.AtRest : LookingAt == sight && !turning) EndLook(ActionStatus.Succeeded, null);
+            else if (lookType == "look_ahead" ? gaze.AtRest || Page.HasValue && gaze.OnTarget : LookingAt == sight && !turning) EndLook(ActionStatus.Succeeded, null);
             // One action after the other could keep Kei from it for ever.
             else if ((lookWaited += Time.deltaTime) > LookLimit) StopLooking(ActionStatus.Failed, gaze.InReach ? "LookTimeout" : "WaitTimeout");
             // Walking, sitting down and getting up change what is in reach.
@@ -293,6 +301,7 @@ namespace PersonalAI.Actions
         public bool Cancel()
         {
             if (Handling) return CancelHands();
+            if (InBook) return CancelBook();
             return Busy && !sitting && failure == null && walker.Cancel();
         }
 
@@ -367,6 +376,7 @@ namespace PersonalAI.Actions
         private void Update()
         {
             UpdateHands();
+            UpdateBook();
             UpdateLook();
             if (!sitting) return;
             if (motion.Stage == SitStage.Standing) Stood();

@@ -38,9 +38,18 @@ namespace PersonalAI.Interactions
         [Min(0.001f)] public float radius;
     }
 
+    // What the fingers can feel. All places are seen from its foot.
+    public interface ISolid
+    {
+        Vector3 Size { get; }
+        // Metres from the surface to a point. Negative inside.
+        float Distance(Vector3 point);
+        bool Opening(Vector3 from, Vector3 to);
+    }
+
     // Something Kei can pick up and put down elsewhere. It says where it can be held, not how Kei moves.
     // All places are children, so they move with it.
-    public sealed class Grabbable : SceneObject
+    public sealed class Grabbable : SceneObject, ISolid
     {
         private static readonly List<Grabbable> things = new List<Grabbable>();
         public static new IReadOnlyList<Grabbable> All => things;

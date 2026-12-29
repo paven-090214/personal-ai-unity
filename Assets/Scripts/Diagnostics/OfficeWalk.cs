@@ -18,8 +18,9 @@ namespace PersonalAI.Diagnostics
         private Pose origin;
         private bool showPath;
         private float PanelHeight => (actions && Seat.All.Count > 0 ? 224f : 188f) + (view == ContactView ? 26f : 0f) + (CanLook ? 30f + Rows(sights.Count + 2) * 34f : 0f) +
-            (hands && Grabbable.All.Count > 0 ? (actions.Holding ? Rows(places.Count, PlacesPerRow) : Rows(Grabbable.All.Count)) * 34f : 0f);
+            (hands && Grabbable.All.Count > 0 ? (actions.Holding ? Rows(places.Count, PlacesPerRow) : Rows(Grabbable.All.Count)) * 34f : 0f) + (HasBook ? 34f : 0f);
         private const int PerRow = 4, PlacesPerRow = 3;
+        private bool HasBook => hands && actions.Holding && actions.Holding.GetComponent<Book>();
         private bool CanLook => actions && sights.Count > 0;
         // Only in rooms with a registered seat.
         private ActionExecutor actions;
@@ -168,7 +169,7 @@ namespace PersonalAI.Diagnostics
         {
             GUILayout.BeginHorizontal();
             string id = "manual-" + requests;
-            GUI.enabled = !actions.Busy;
+            GUI.enabled = !actions.Busy && !actions.Reading;
             if (actions.Posture == Posture.Sitting)
             {
                 if (GUILayout.Button("일어나기", button, GUILayout.Height(30))) Asked(actions.Stand(id));
@@ -221,6 +222,20 @@ namespace PersonalAI.Diagnostics
             else
                 foreach (var item in Grabbable.All)
                     if (Next(ref count, item.Label + " 집기")) Asked(actions.PickUp(id, item.Id));
+            GUI.enabled = true;
+            GUILayout.EndHorizontal();
+        }
+
+        private void BookButtons()
+        {
+            GUILayout.BeginHorizontal();
+            string id = "book-" + requests;
+            bool sitting = actions.Posture == Posture.Sitting && !actions.Busy;
+            GUI.enabled = sitting && !actions.Reading;
+            if (GUILayout.Button("책 읽기", button, GUILayout.Height(30))) Asked(actions.Read(id));
+            GUI.enabled = sitting && actions.Reading;
+            if (GUILayout.Button("책장 넘기기", button, GUILayout.Height(30))) Asked(actions.TurnPage(id));
+            if (GUILayout.Button("책 덮기", button, GUILayout.Height(30))) Asked(actions.CloseBook(id));
             GUI.enabled = true;
             GUILayout.EndHorizontal();
         }
@@ -293,11 +308,22 @@ namespace PersonalAI.Diagnostics
                     "PlaceMoved" or "PlaceGone" => "그만둠 · 놓을 자리가 바뀜",
                     "HandsFull" => "집을 수 없음 · 이미 들고 있음",
                     "NotStanding" => "할 수 없음 · 먼저 일어나기",
+                    "NotSitting" => "읽을 수 없음 · 먼저 앉기",
+                    "NotReadable" => "읽을 수 없음 · 펼칠 수 없는 물건",
+                    "LastPage" => "넘길 수 없음 · 마지막 장",
+                    "Reading" => "할 수 없음 · 먼저 책 덮기",
                     "MotionTimeout" => "그만둠 · 동작이 끝나지 않음",
                     "UnsuitableSeat" => "앉을 수 없음 · 맞는 동작이 없는 높이",
                     "Cancelled" or "Replaced" => null,
                     _ => "실행하지 못함 · " + refusal
                 };
+            if (hands && hands.Reading) return hands.BookStage switch
+            {
+                BookStage.Opening => "책을 펴는 중",
+                BookStage.Turning => "책장을 넘기는 중",
+                BookStage.Shutting => "책을 덮는 중",
+                _ => "책을 읽는 중"
+            };
             if (actions.Posture == Posture.Sitting) return actions.Busy ? "일어나는 중" : "앉아 있음 · 걸으려면 먼저 일어나기";
             if (hands && hands.Moving) return hands.Stage switch
             {
@@ -352,6 +378,7 @@ namespace PersonalAI.Diagnostics
             GUILayout.EndHorizontal();
             if (actions && Seat.All.Count > 0) SeatButtons();
             if (hands && Grabbable.All.Count > 0) HandButtons();
+            if (HasBook) BookButtons();
             if (CanLook) LookButtons();
             string status = SeatText() ?? actor.State switch
             {

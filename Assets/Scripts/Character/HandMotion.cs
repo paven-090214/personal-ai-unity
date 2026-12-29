@@ -13,7 +13,7 @@ namespace PersonalAI.Character
     // Runs after GazeMotion, because that turns the chest and the arms with it, and before the VRM moves the hair.
     [DefaultExecutionOrder(15)]
     [RequireComponent(typeof(BodyLean))]
-    public sealed class HandMotion : MonoBehaviour
+    public sealed partial class HandMotion : MonoBehaviour
     {
         // Seconds. A longer way takes longer.
         // By how much what she carries moves to each side and down while she walks, in metres.
@@ -108,7 +108,7 @@ namespace PersonalAI.Character
         // From the first movement of the hand until the body is free.
         public bool Moving { get; private set; }
         // Neither moving nor still on the way back.
-        public bool Idle => !Moving && (Stage == HandStage.Free || Stage == HandStage.Holding && elapsed >= returnTime);
+        public bool Idle => !Moving && !Reading && (Stage == HandStage.Free || Stage == HandStage.Holding && elapsed >= returnTime);
         public bool Ready => isActiveAndEnabled && planner != null && lean.Ready;
         // Why the last movement did not do what it should, or null.
         public string Failure { get; private set; }
@@ -132,7 +132,11 @@ namespace PersonalAI.Character
                 Limb.Find(animator, transform, HumanBodyBones.LeftUpperLeg), Limb.Find(animator, transform, HumanBodyBones.LeftLowerLeg),
                 Limb.Find(animator, transform, HumanBodyBones.RightUpperLeg), Limb.Find(animator, transform, HumanBodyBones.RightLowerLeg)
             };
-            if (left.Ready && right.Ready && legs[0] && legs[1] && legs[2] && legs[3]) planner = new ReachPlanner(lean, left, right, body, walker);
+            if (left.Ready && right.Ready && legs[0] && legs[1] && legs[2] && legs[3])
+            {
+                planner = new ReachPlanner(lean, left, right, body, walker);
+                reader = new BookHands(left, right, body, legs, thigh);
+            }
         }
 
         private Pose Here => new Pose(body.position, body.rotation);
@@ -467,6 +471,7 @@ namespace PersonalAI.Character
         {
             if (Stage == HandStage.Free || Time.deltaTime <= 0f) return;
             if (!released && Stage != HandStage.Reaching && !(item && item.isActiveAndEnabled)) Lose();
+            GoOnReading();
             var clip = Clip();
             bool seated = sitting && (sitting.Stage == SitStage.SittingDown || sitting.Stage == SitStage.Seated ||
                 sitting.Stage == SitStage.StandingUp && (legs[0].position - legs[1].position).normalized.y < SlopingThigh);
@@ -530,6 +535,11 @@ namespace PersonalAI.Character
                     break;
             }
             hand = Mend(hand);
+            if (Reading)
+            {
+                ShowReading(hand);
+                return;
+            }
             PassBy(lying.HasValue || !Held || hanging || lap > 0f ? null : hand.palm.In(Foot(slope)));
             hand.palm.position += aside;
             share = hand.own;
@@ -709,6 +719,7 @@ namespace PersonalAI.Character
         // The thing in the hand no longer exists. The hand goes back empty.
         private void Lose()
         {
+            reader.Drop();
             released = true;
             grip = default;
             Leave();
@@ -718,6 +729,7 @@ namespace PersonalAI.Character
         private void OnDisable()
         {
             if (Stage == HandStage.Free) return;
+            reader.Drop();
             if (item)
             {
                 if (item.State == GrabState.Held) item.MoveTo(home);
