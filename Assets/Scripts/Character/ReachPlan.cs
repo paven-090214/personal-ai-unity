@@ -41,9 +41,9 @@ namespace PersonalAI.Character
         // the knees, by this many metres for each degree, and that is not hard at all.
         // Up to some degrees the knees have nothing to do with it.
         private const float BackEffort = 24f * 24f, KneeEffort = 0.05f * 0.05f, KneesAlong = 0.003f, KneesFrom = 16f, FirstKnee = 8f;
-        // The arm comes first. If there is a place from which it reaches the thing at ease on its own, no other place counts. Only
-        // where she already stands she rather bends a little than walks, up to this many degrees.
-        private const float BendsInPlace = 24f, Second = 100f, EaseBack = 45f, EaseAside = 25f, EaseLength = 0.94f;
+        // The arm comes first. If there is a place from which it reaches the thing at ease on its own, or almost, no other place
+        // counts. After that she rather bends where she already stands than walks, up to this many degrees.
+        private const float Almost = 0.12f, BendsInPlace = 24f, Second = 50f, Third = 100f, EaseBack = 45f, EaseAside = 25f, EaseLength = 0.94f;
         // How far a wrist goes: to the back of the hand, to the inside, towards the little finger, and towards the thumb. And how
         // far the forearm rolls with the palm up and down.
         private const float WristBack = 50f, WristInside = 60f, WristOut = 35f, WristIn = 20f, PalmUp = 90f, PalmDown = 75f;
@@ -61,9 +61,8 @@ namespace PersonalAI.Character
         private const float ArmRadius = 0.03f, HandRadius = 0.014f, HandLength = 0.07f, ToKnuckles = 0.02f;
         // The least room between what she puts down and other things on the way.
         private const float Beside = 0.003f;
-        private static readonly float[] Samples = { 0.3f, 0.45f, 0.6f, 0.75f, 0.9f, 1f };
         // A way is looked at closely, and with some room to spare until shortly before the place. A lower one needs more of it.
-        private static readonly float[] Lifts = { 0f, 0.25f, 0.5f, 0.75f, 1f }, Closely = { 0.04f, 0.09f, 0.14f, 0.18f, 0.22f, 0.26f, 0.3f, 0.38f, 0.45f, 0.52f, 0.6f, 0.68f, 0.75f, 0.82f, 0.9f, 1f };
+        private static readonly float[] Lifts = { 0f, 0.25f, 0.5f, 0.75f, 1f }, Samples = { 0.04f, 0.09f, 0.14f, 0.18f, 0.22f, 0.26f, 0.3f, 0.38f, 0.45f, 0.52f, 0.6f, 0.68f, 0.75f, 0.82f, 0.9f, 1f };
         private const float Spare = 0.012f, SpareHigh = 0.003f, SpareUntil = 0.8f;
         private static readonly Collider[] touched = new Collider[16];
         private readonly BodyLean body;
@@ -212,15 +211,19 @@ namespace PersonalAI.Character
             return false;
         }
 
-        // The same hand at the same place, from where Kei came to stand.
-        public bool Again(ref ReachPlan plan, Pose now)
+        // The same hand at the same place, from where Kei came to stand. She never stands exactly where she wanted to, and something
+        // may have moved meanwhile, so the way is looked at again. The hand is already on it and only leaves it if it has to.
+        public bool Again(ref ReachPlan plan, Pose now, Grabbable item)
         {
+            float lift = plan.Lift;
             found.Clear();
             limit = float.PositiveInfinity;
             arrival = Vector3.zero;
             Try(plan, now.position, now.rotation.eulerAngles.y, now, found);
-            if (found.Count > 0) plan = found[0];
-            return found.Count > 0;
+            if (found.Count == 0) return false;
+            plan = found[0];
+            Physics.SyncTransforms();
+            return Free(ref plan, item, out _, lift);
         }
 
         private void Try(ReachPlan way, Vector3 stand, float heading, Pose now, List<ReachPlan> results)
@@ -267,10 +270,12 @@ namespace PersonalAI.Character
                     float roll = arm.Roll(wrist - elbow, turn * side, way.Palm.rotation), knees = Mathf.Max(0f, bend.down - Mathf.Max(0f, angle - KneesFrom) * KneesAlong);
                     if (back > WristBack + turned || back < -WristInside - turned || out1 > WristOut + turned || out1 < -WristIn - turned ||
                         roll > PalmUp + turned || roll < -PalmDown - turned) continue;
-                    float cost = angle * angle / BackEffort + knees * knees / KneeEffort + knees * FirstKnee + Mathf.Max(0f, Mathf.Abs(back) - 15f) / 20f + Mathf.Max(0f, Mathf.Abs(out1) - 12f) / 20f +
+                    float effort = angle * angle / BackEffort + knees * knees / KneeEffort + knees * FirstKnee;
+                    float cost = effort + Mathf.Max(0f, Mathf.Abs(back) - 15f) / 20f + Mathf.Max(0f, Mathf.Abs(out1) - 12f) / 20f +
                         Mathf.Max(0f, Mathf.Abs(roll) - 40f) / 30f +
                         Mathf.Max(0f, length / arm.Length - Stretched) * 6f + Mathf.Abs(pole.x - 0.25f) * 0.4f;
-                    if (here ? angle > BendsInPlace : angle > 0f || bend.down > 0f || Mathf.Abs(back) > EaseBack || Mathf.Abs(out1) > EaseAside || length > arm.Length * EaseLength) cost += Second;
+                    if (here && angle <= BendsInPlace) cost += effort > Almost ? Second : 0f;
+                    else if (here || angle > 0f || bend.down > 0f || Mathf.Abs(back) > EaseBack || Mathf.Abs(out1) > EaseAside || length > arm.Length * EaseLength) cost += Third;
                     if (cost >= best) continue;
                     best = cost;
                     way.Stand = stand;
@@ -310,30 +315,35 @@ namespace PersonalAI.Character
             return round / 100f + Mathf.Max(0f, round - WalkedRound) / 30f;
         }
 
-        // Whether the hand, the forearm and the thing get there without going through furniture or another thing.
-        private bool Free(ref ReachPlan plan, Grabbable item, out bool roomy)
+        // Whether the hand, the forearm and the thing get there and back without going through furniture or another thing, and
+        // whether there is some room to spare. The lift that the hand already uses is kept if it can be.
+        private bool Free(ref ReachPlan plan, Grabbable item, out bool roomy, float kept = -1f)
         {
             bool held = item.State == GrabState.Held;
-            plan.Lift = Lowest(plan, item, held);
-            roomy = plan.Lift <= 1f;
-            // Something may be close to the highest way too. That is good enough where nothing else is.
-            if (!roomy && !Free(plan, item, held, 1f, Samples)) return false;
+            plan.Lift = Lowest(plan, item, held, kept, out roomy);
+            if (plan.Lift > 1f) return false;
             // Back with the thing in the hand, or without it.
-            plan.LiftBack = Lowest(plan, item, !held);
-            roomy &= plan.LiftBack <= 1f;
-            plan.Lift = Mathf.Min(1f, plan.Lift);
-            plan.LiftBack = Mathf.Min(1f, plan.LiftBack);
-            return true;
+            plan.LiftBack = Lowest(plan, item, !held, -1f, out bool easy);
+            roomy &= easy;
+            return plan.LiftBack <= 1f;
         }
 
-        private float Lowest(ReachPlan plan, Grabbable item, bool held)
+        // Infinite when every way goes through something.
+        private float Lowest(ReachPlan plan, Grabbable item, bool held, float kept, out bool roomy)
         {
+            roomy = true;
+            if (kept >= 0f && Free(plan, item, held, kept, true)) return kept;
             foreach (float lift in Lifts)
-                if (Free(plan, item, held, lift, Closely)) return lift;
+                if (Free(plan, item, held, lift, true)) return lift;
+            // Close to something is good enough where nothing else is, but not through it.
+            roomy = false;
+            if (kept >= 0f && Free(plan, item, held, kept, false)) return kept;
+            for (int i = Lifts.Length - 1; i >= 0; i--)
+                if (Free(plan, item, held, Lifts[i], false)) return Lifts[i];
             return float.PositiveInfinity;
         }
 
-        private bool Free(ReachPlan plan, Grabbable item, bool held, float lift, float[] samples)
+        private bool Free(ReachPlan plan, Grabbable item, bool held, float lift, bool spacious)
         {
             var arm = plan.Left ? left : right;
             var turn = Quaternion.Euler(0f, plan.Heading, 0f);
@@ -345,9 +355,9 @@ namespace PersonalAI.Character
             float hang = hanging ? item.Hang(plan.Flat) : 0f;
             var seen = ReachPath.Sloped(plan.Flat, plan.Slope, kind).See(Pose.identity);
             float carriedSlope = ReachPath.CarriedSlope(kind);
-            foreach (float share in samples)
+            foreach (float share in Samples)
             {
-                float room = samples == Closely && share < SpareUntil ? lift < 1f ? Spare : SpareHigh : 0f;
+                float room = spacious && share < SpareUntil ? lift < 1f ? Spare : SpareHigh : 0f;
                 var bend = new Bend { forward = plan.Bend.forward * share, down = plan.Bend.down * share, turn = plan.Bend.turn * share };
                 var shoulder = body.Shoulder(plan.Stand, turn, bend, plan.Left, out var inner);
                 // The same as in HandMotion: the hand hangs beside the body, or it carries the thing, and that changes on the way.
@@ -376,7 +386,7 @@ namespace PersonalAI.Character
                 shoulder = arm.Give(inner, shoulder, arm.Wrist(palm));
                 var wrist = shoulder + Vector3.ClampMagnitude(arm.Wrist(palm) - shoulder, arm.Length * 0.99f);
                 var elbow = arm.Elbow(shoulder, wrist, turn * plan.Pole);
-                if ((share >= 0.6f || samples == Closely && share >= 0.3f) && !Free(wrist, palm.position + palm.rotation * Vector3.forward * ahead, HandRadius + room, item)) return false;
+                if (share >= 0.3f && !Free(wrist, palm.position + palm.rotation * Vector3.forward * ahead, HandRadius + room, item)) return false;
                 if (!Free(elbow, wrist, ArmRadius + room, item)) return false;
                 // Empty again, the hand slides away from what it has put down.
                 if (held && share >= 1f && !Free(arm.Wrist(plan.First), plan.First.position + plan.First.rotation * Vector3.forward * ahead, HandRadius, item)) return false;

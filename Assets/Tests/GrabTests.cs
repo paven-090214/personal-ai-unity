@@ -560,6 +560,52 @@ namespace PersonalAI.Tests
             Assert.Greater(behind, free + 0.2f);
         }
 
+        // A hand may well get in where it does not come out again with the thing.
+        [UnityTest]
+        public IEnumerator LeavesAThingThatCannotBeLiftedOut()
+        {
+            AddDesk();
+            yield return null;
+            Thing("book", Shape.Flat, OnDesk(0f, 0.2f));
+            // A board as low as a flat hand needs it, and wider than she can reach round.
+            Box("Board", new Vector3(0f, DeskHeight + 0.075f, 0.65f), new Vector3(2.4f, 0.01f, 1.1f));
+            Physics.SyncTransforms();
+            var refused = executor.PickUp("under", "book");
+            Assert.AreEqual(ActionStatus.Rejected, refused.Status);
+            Assert.AreEqual("PathBlocked", refused.Reason);
+            Assert.AreEqual(GrabState.Available, Grabbable.Find("book").State);
+        }
+
+        // The way was free when she set off. She looks at it again where she stands.
+        [UnityTest]
+        public IEnumerator LooksAtTheWayAgainOnceSheStands([Values(false, true)] bool closed)
+        {
+            AddDesk();
+            yield return null;
+            Thing("cup", Shape.Cup, OnDesk(0f));
+            Assert.AreEqual(ActionStatus.Accepted, executor.PickUp("a", "cup").Status);
+            yield return Until(HandStage.Reaching);
+            float before = hands.Uses.Lift;
+            Assert.IsFalse(motor.Held, "She still takes her last step.");
+            Box("Rim", new Vector3(0f, DeskHeight + 0.025f, 0.03f), new Vector3(2.4f, 0.05f, 0.01f));
+            if (closed) Box("Lid", new Vector3(0f, DeskHeight + 0.15f, 0.13f), new Vector3(2.4f, 0.01f, 0.3f));
+            Physics.SyncTransforms();
+            while (!motor.Held && executor.Busy) yield return null;
+            float after = hands.Uses.Lift;
+            yield return Done();
+            if (closed)
+            {
+                Ended("a", ActionStatus.Failed, "PathBlocked");
+                yield return Settled();
+                HandsFree();
+                Assert.AreEqual(GrabState.Available, Grabbable.Find("cup").State);
+                yield break;
+            }
+            Ended("a", ActionStatus.Succeeded);
+            Assert.Less(before, 0.6f);
+            Assert.Greater(after, before);
+        }
+
         // Whatever the line looks like, the hand is never faster on one part of it than on another.
         [Test]
         public void TheHandGoesEvenlyAlongItsWay([Values(0f, 0.5f, 1f)] float lift, [Values(GripKind.Edge, GripKind.Handle, GripKind.Round)] GripKind kind, [Values(0.7f, 0.9f, 1.2f)] float height)

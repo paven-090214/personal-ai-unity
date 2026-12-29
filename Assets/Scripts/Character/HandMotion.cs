@@ -1,3 +1,4 @@
+using System.Linq;
 using PersonalAI.Interactions;
 using UnityEngine;
 
@@ -188,16 +189,20 @@ namespace PersonalAI.Character
         {
             if (!Moving || Stage != HandStage.Reaching && Stage != HandStage.Lowering) return "BodyInUse";
             var found = plan;
-            if (!planner.Again(ref found, Here))
+            if (!planner.Again(ref found, Here, item))
             {
-                string problem = Stage == HandStage.Reaching ? FindPick(item, true, out found) : FindPlace(goal, true, out found);
+                // The hand is on its way already, so another one cannot help.
+                string problem = Stage == HandStage.Reaching ?
+                    planner.Choose(item, ReachPlanner.Grips(item).Where(way => way.Left == arm.Left && way.Grip == plan.Grip), Here, true, out found) :
+                    FindPlace(goal, true, out found);
                 if (problem != null) return problem;
-                if (found.Left != arm.Left || found.Grip != plan.Grip) return "OutOfReach";
             }
             if (!motor.Take(this)) return "BodyInUse";
             bool same = found.Flat == plan.Flat && found.Foot == plan.Foot;
             plan = found;
             lean.Goal = plan.Bend;
+            if (lift != plan.Lift) mend = true;
+            lift = plan.Lift;
             if (same) return null;
             if (Stage == HandStage.Reaching && flat != plan.Flat)
             {

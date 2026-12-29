@@ -29,6 +29,10 @@ namespace PersonalAI.Tests
         // A smaller change of speed than this does not count, in metres per second. Speeds are a mean over this many seconds.
         private const float Ripple = 0.08f, Mean = 0.1f;
 
+        // Half the thickness of the forearm, and how close a thing may come to what it stands on.
+        private const float Forearm = 0.025f, Grazing = 0.004f;
+        private static readonly Collider[] touching = new Collider[16];
+
         private Scene before;
 
         // The office is closed as well when something was wrong, or the tests after this one find it.
@@ -43,7 +47,7 @@ namespace PersonalAI.Tests
         }
 
         [UnityTest, Timeout(600000)]
-        public IEnumerator TheArmReachesInOneMovementAndTheBackHelpsOnlyAsNeeded([Values(30, 60)] int rate)
+        public IEnumerator TheArmReachesInOneMovementAndTheBackHelpsOnlyAsNeeded([Values(30, 60, 120)] int rate)
         {
             if (!System.IO.File.Exists(Office) || !Resources.Load<WalkTurnSet>("KeiTurns")) Assert.Ignore("The local model and clips are missing.");
             before = SceneManager.GetActiveScene();
@@ -71,7 +75,8 @@ namespace PersonalAI.Tests
                     string name = $"{(pick ? "pick up" : "place")} {thing}{(pick ? "" : " at " + place)}", id = $"a{count++}";
                     var begun = pick ? executor.PickUp(id, thing) : executor.Place(id, place);
                     Assert.AreEqual(ActionStatus.Accepted, begun.Status, $"{name}: {begun.Reason}");
-                    var way = new List<Vector3>();
+                    List<Vector3> way = new List<Vector3>(), wayBack = new List<Vector3>();
+                    string touched = null;
                     float bent = 0f, knees = 0f, off = 0f, fastest = 0f, elbow = -1f, until = Time.time + 60f, height = 0f;
                     while (executor.Busy)
                     {
@@ -79,43 +84,63 @@ namespace PersonalAI.Tests
                         // By now she still stands as the last frame left her.
                         yield return null;
                         var stage = hands.Stage;
-                        bool goes = stage == HandStage.Reaching || stage == HandStage.Lowering, touches = stage == HandStage.Grasping || stage == HandStage.Releasing;
-                        if (!goes && !touches || !hands.Moving) continue;
+                        bool goes = stage == HandStage.Reaching || stage == HandStage.Lowering, touches = stage == HandStage.Grasping || stage == HandStage.Releasing,
+                            returns = stage == HandStage.Lifting || stage == HandStage.Withdrawing;
+                        if (!goes && !touches && !returns || !hands.Moving) continue;
                         bool left = hands.Uses.Left;
                         Transform upper = animator.GetBoneTransform(left ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm),
                             lower = animator.GetBoneTransform(left ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm),
                             hand = animator.GetBoneTransform(left ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand),
                             collar = animator.GetBoneTransform(left ? HumanBodyBones.LeftShoulder : HumanBodyBones.RightShoulder);
-                        if (goes)
+                        float angle = Vector3.Angle(upper.position - lower.position, hand.position - lower.position);
+                        if (elbow >= 0f) fastest = Mathf.Max(fastest, Mathf.Abs(angle - elbow) / Time.deltaTime);
+                        elbow = angle;
+                        if (goes || returns)
                         {
-                            way.Add(body.InverseTransformPoint(hand.position));
-                            float angle = Vector3.Angle(upper.position - lower.position, hand.position - lower.position);
-                            if (elbow >= 0f) fastest = Mathf.Max(fastest, Mathf.Abs(angle - elbow) / Time.deltaTime);
-                            elbow = angle;
+                            touched = touched ?? Through(lower.position, hand.position, hands.Held, body);
+                            (goes ? way : wayBack).Add(body.InverseTransformPoint(hand.position));
                             continue;
                         }
                         height = hands.Target.position.y - body.position.y;
                         bent = Mathf.Max(bent, lean.Angle);
                         knees = Mathf.Max(knees, lean.Goal.down * lean.Share);
-                        // The inner end of the collarbone does not depend on where the arm goes. It counts when the hand holds the thing.
+                        // The inner end of the collarbone does not depend on where the arm goes.
                         lean.Shoulder(body.position, body.rotation, lean.Goal, left, out var planned);
-                        if (stage == HandStage.Releasing && off > 0f) continue;
-                        off = Vector3.Distance(planned, collar.position);
+                        off = Mathf.Max(off, Vector3.Distance(planned, collar.position));
                     }
                     Assert.AreEqual(ActionStatus.Succeeded, result.Status, $"{name}: {result.Reason}");
                     for (float end = Time.time + 0.5f; Time.time < end;) yield return null;
-                    int peaks = Peaks(way, rate, out float length);
+                    int peaks = Peaks(way, rate, out float length), peaksBack = Peaks(wayBack, rate, out _);
                     float straight = Vector3.Distance(way[0], way[way.Count - 1]);
-                    Debug.Log($"[Arm] {name} at {height * 100f:F0} cm: bent {bent:F0}, knees {knees * 100f:F1} cm, shoulder off {off * 1000f:F0} mm, peaks {peaks}, way {length / straight:F2}, elbow {fastest:F0}");
+                    Debug.Log($"[Arm] {name} at {height * 100f:F0} cm: bent {bent:F0}, knees {knees * 100f:F1} cm, shoulder off {off * 1000f:F0} mm, peaks {peaks}, way {length / straight:F2}, elbow {fastest:F0}, peaks back {peaksBack}, through {touched ?? "nothing"}");
                     if (bent > (height > High ? HighBend : height > Desk ? DeskBend : LowBend)) wrong += $"{name}: bent {bent:F0} degrees for something {height * 100f:F0} cm high\n";
                     if (height > Desk && knees > DeskKnees) wrong += $"{name}: knees {knees * 100f:F1} cm down for something {height * 100f:F0} cm high\n";
                     if (off > ShoulderTolerance) wrong += $"{name}: the shoulder is {off * 1000f:F0} mm from where it was planned\n";
+                    if (touched != null) wrong += $"{name}: she reaches through {touched}\n";
+                    if (peaksBack > MostPeaks) wrong += $"{name}: the hand speeds up {peaksBack} times on its way back\n";
                     if (peaks > MostPeaks) wrong += $"{name}: the hand speeds up {peaks} times on its way\n";
                     if (straight > 0.2f && length > straight * LongestWay) wrong += $"{name}: the way of the hand is {length / straight:F1} times as long as a straight one\n";
                     if (fastest > FastestElbow) wrong += $"{name}: the elbow turns {fastest:F0} degrees a second\n";
                 }
             executor.Completed -= note;
             Assert.IsEmpty(wrong);
+        }
+
+        // What the forearm or the thing in the hand goes through, or null. The hand itself has to touch things.
+        private static string Through(Vector3 elbow, Vector3 wrist, Grabbable held, Transform body)
+        {
+            string Name(int count)
+            {
+                for (int i = 0; i < count; i++)
+                    if (!touching[i].transform.IsChildOf(body) && !(held && touching[i].transform.IsChildOf(held.transform)) && !touching[i].GetComponentInParent<Grabbable>()) return touching[i].name;
+                return null;
+            }
+            Physics.SyncTransforms();
+            string arm = Name(Physics.OverlapCapsuleNonAlloc(elbow, wrist, Forearm, touching, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore));
+            if (arm != null || !held) return arm;
+            var foot = held.Foot;
+            return Name(Physics.OverlapBoxNonAlloc(foot.position + foot.rotation * Vector3.up * (held.Size.y * 0.5f), held.Size * 0.5f - Vector3.one * Grazing, touching, foot.rotation,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore));
         }
 
         private static int Peaks(List<Vector3> way, int rate, out float length)
