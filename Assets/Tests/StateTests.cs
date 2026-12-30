@@ -36,23 +36,7 @@ namespace PersonalAI.Tests
             return sight;
         }
 
-        private ActionResult Ask(string kind, string target, string id) => kind switch
-        {
-            "look_at" => executor.LookAt(id, target),
-            "look_ahead" => executor.LookAhead(id),
-            "sit" => executor.Sit(id, target),
-            "stand" => executor.Stand(id),
-            "pick_up" => executor.PickUp(id, target),
-            "place" => executor.Place(id, target),
-            "read" => executor.Read(id),
-            "turn_page" => executor.TurnPage(id),
-            "close_book" => executor.CloseBook(id),
-            "use_computer" => executor.UseComputer(id, target),
-            "type" => executor.Type(id, 12),
-            "click_mouse" => executor.ClickMouse(id),
-            "leave_computer" => executor.LeaveComputer(id),
-            _ => throw new ArgumentException(kind)
-        };
+        private ActionResult Ask(string kind, string target, string id) => executor.Request(id, kind, target, 12);
 
         private static Affordance Offered(WorldState state, string kind, string target) =>
             (target == null ? state.Character.Affordances : state.Find(target).Affordances).Single(one => one.Type == kind);

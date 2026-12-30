@@ -34,7 +34,7 @@ namespace PersonalAI.Actions
 
     // Runs one action at a time and passes the body from walking to sitting and back. Picking things up is in its other file.
     // Sitting down and getting up are separate actions. In between, Kei stays seated and other actions can follow.
-    // Reading and using a computer have files of their own too.
+    // Reading, using a computer and just walking somewhere have files of their own too.
     // Looking at something does not need the body, so it runs beside all of these and lasts until Kei is told otherwise.
     public sealed partial class ActionExecutor : MonoBehaviour
     {
@@ -329,6 +329,7 @@ namespace PersonalAI.Actions
             if (Handling) return CancelHands();
             if (InBook) return CancelBook();
             if (AtDesk) return CancelDesk();
+            if (Going) return CancelWalk();
             return actionId != null && !sitting && failure == null && walker.Cancel();
         }
 
@@ -374,6 +375,11 @@ namespace PersonalAI.Actions
                 ArrivedAtThing(result);
                 return;
             }
+            if (Going)
+            {
+                EndWalk(result);
+                return;
+            }
             string reason = failure;
             // The seat may have moved or gone since the walk began. Compare with where it is now, not with the walk's own goal.
             if (reason == null && !(seat && seat.isActiveAndEnabled)) reason = "SeatGone";
@@ -404,6 +410,7 @@ namespace PersonalAI.Actions
             UpdateHands();
             UpdateBook();
             UpdateDesk();
+            UpdateWalk();
             UpdateLook();
             if (!sitting) return;
             if (motion.Stage == SitStage.Standing) Stood();

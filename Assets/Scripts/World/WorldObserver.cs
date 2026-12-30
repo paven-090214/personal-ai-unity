@@ -15,7 +15,8 @@ namespace PersonalAI.World
         private const float Moved = 0.03f;
         private readonly ActionExecutor executor;
         private readonly OfficeLocomotion walker;
-        private readonly string session = Guid.NewGuid().ToString("N");
+        // Actions and numbers belong to it. Another one begins when the room is started again.
+        public string Session { get; } = Guid.NewGuid().ToString("N");
         private WorldState noted;
         private string facts;
 
@@ -27,7 +28,7 @@ namespace PersonalAI.World
 
         public WorldState Look()
         {
-            var state = new WorldState { SessionId = session, Character = Kei(), Objects = new List<ObjectState>(), Ended = new List<ActionRecord>() };
+            var state = new WorldState { SessionId = Session, Character = Kei(), Objects = new List<ObjectState>(), Ended = new List<ActionRecord>() };
             foreach (var item in SceneObject.All) state.Objects.Add(Describe(item));
             foreach (var place in state.Objects)
                 if (place.Kind == "place")
@@ -84,17 +85,17 @@ namespace PersonalAI.World
                 case Seat seat:
                     state.Kind = "seat";
                     state.State = Name(seat.State);
-                    state.Affordances = Offer(item, "look_at", "sit");
+                    state.Affordances = Offer(item, "look_at", "approach", "sit");
                     break;
                 case RestPlace _:
                     state.Kind = "place";
                     state.Items = new List<string>();
-                    state.Affordances = Offer(item, "look_at", "place");
+                    state.Affordances = Offer(item, "look_at", "approach", "place");
                     break;
                 case Computer computer:
                     state.Kind = "computer";
                     state.On = computer.On;
-                    state.Affordances = Offer(item, "look_at", "use_computer", "type", "click_mouse", "leave_computer");
+                    state.Affordances = Offer(item, "look_at", "approach", "use_computer", "type", "click_mouse", "leave_computer");
                     break;
                 case Grabbable thing:
                     bool readable = thing.TryGetComponent<Book>(out var book) && book.Ready;
@@ -103,14 +104,14 @@ namespace PersonalAI.World
                     state.State = Name(there.State);
                     state.Position = there.Position;
                     state.PlaceId = there.PlaceId;
-                    state.Affordances = readable ? Offer(item, "look_at", "pick_up", "read", "turn_page", "close_book") : Offer(item, "look_at", "pick_up");
+                    state.Affordances = readable ? Offer(item, "look_at", "approach", "pick_up", "read", "turn_page", "close_book") : Offer(item, "look_at", "approach", "pick_up");
                     if (!readable) break;
                     state.Page = book.Page;
                     state.Leaves = book.Leaves;
                     state.Open = book.Open > 0f;
                     break;
                 default:
-                    state.Affordances = Offer(item, "look_at");
+                    state.Affordances = Offer(item, "look_at", "approach");
                     break;
             }
             var way = state.Position - walker.Position;
@@ -121,18 +122,8 @@ namespace PersonalAI.World
         private List<Affordance> Offer(SceneObject item, params string[] kinds)
         {
             var offer = new List<Affordance>();
-            foreach (string kind in kinds) offer.Add(new Affordance(kind, Reason(kind, item)));
+            foreach (string kind in kinds) offer.Add(new Affordance(kind, executor.Check(kind, Id(item))));
             return offer;
-        }
-
-        // Some requests do not name an object, because they go to the one she already has.
-        private string Reason(string kind, SceneObject item)
-        {
-            string reason = executor.Check(kind, Id(item));
-            if (reason != null) return reason;
-            if (kind == "read" || kind == "turn_page" || kind == "close_book") return executor.Holding == item ? null : "NotHolding";
-            if (kind == "type" || kind == "click_mouse" || kind == "leave_computer") return executor.Using == item ? null : "NotUsing";
-            return null;
         }
 
         private static string Id(SceneObject item) => item ? item.Id : null;

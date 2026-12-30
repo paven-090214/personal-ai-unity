@@ -38,6 +38,7 @@ namespace PersonalAI.Interactions
         public float Heading => transform.eulerAngles.y;
 
         public override Vector3 SightPoint => Place + Vector3.up * height;
+        public override Vector3? Front => transform.forward;
         protected override string Problem => Misplaced;
 
         public static new Seat Find(string id) => SceneObject.Find(id) as Seat;

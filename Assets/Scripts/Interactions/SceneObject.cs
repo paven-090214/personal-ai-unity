@@ -16,6 +16,8 @@ namespace PersonalAI.Interactions
         public string Id => id;
         public string Label => label;
         public virtual Vector3 SightPoint => sight ? sight.position : transform.position;
+        // The way it faces, when it matters from which side Kei comes to it.
+        public virtual Vector3? Front => null;
         // What is wrong with the way it is set up, or null.
         protected virtual string Problem => null;
 

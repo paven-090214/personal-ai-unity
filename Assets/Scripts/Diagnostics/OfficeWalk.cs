@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using PersonalAI.Actions;
+using PersonalAI.Bridge;
 using PersonalAI.Character;
 using PersonalAI.Interactions;
 using PersonalAI.Observation;
@@ -39,6 +40,7 @@ namespace PersonalAI.Diagnostics
         private const float StateTime = 0.5f;
         private WorldObserver world;
         private bool showState;
+        private AgentLink link;
         private string stateText;
         private float stateAge;
         private Vector2 stateScroll;
@@ -75,6 +77,7 @@ namespace PersonalAI.Diagnostics
                 hands = actor.GetComponent<HandMotion>();
                 desk = actor.GetComponent<DeskMotion>();
                 world = new WorldObserver(actions);
+                link = actions.GetComponent<AgentLink>();
             }
             fixedMask = viewCamera.cullingMask;
             fixedSize = viewCamera.orthographicSize;
@@ -409,10 +412,14 @@ namespace PersonalAI.Diagnostics
             return text.ToString();
         }
 
+        private string LinkText() => !link || !link.isActiveAndEnabled ? "AI 연결 · 꺼짐" : link.Port == 0 ? $"AI 연결 · 포트를 열지 못함 ({link.Problem})" :
+            $"AI 연결 · 포트 {link.Port} · {(link.Clients > 0 ? link.Clients + "개 접속 중" : "기다리는 중")}";
+
         private void StatePanel()
         {
             GUILayout.BeginArea(StateArea, GUI.skin.box);
             stateScroll = GUILayout.BeginScrollView(stateScroll);
+            GUILayout.Label(LinkText(), label);
             GUILayout.Label(stateText, label);
             GUILayout.EndScrollView();
             GUILayout.EndArea();

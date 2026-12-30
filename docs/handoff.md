@@ -1,6 +1,6 @@
 # 인계: 회전·출발·정지와 배치 영역
 
-> **진행 상태 (2026-12-29):** P0-1의 다리 겹침과 벌림까지 고쳤고 사용자가 영상을 보고 승인했다. 결과는 [done.md](done.md), 방식은 [design.md의 이동과 애니메이션](design.md#이동과-애니메이션)에 있다. 팔·허리·무릎(P0-3의 앞부분)도 2026-12-29에 승인받았다. 영역 배치와 물건 위치 조회도 구현했고, 그때 다시 생긴 제자리 회전과 멈춤을 집기·놓기에서 없앴다. 이것도 2026-12-29에 영상으로 승인받았다. 이어서 책 읽기를 구현했고([design.md 5.9](design.md#59-앉아서-책-읽기)) 2026-12-30에 영상으로 승인받았다. 2026-12-30에 `733a90a` 검토에서 나온 상태 처리 결함을 고쳤고, 이어서 책상 앞 의자와 컴퓨터 사용을 구현했다([design.md 5.10](design.md#510-컴퓨터-사용)). 이것은 2026-12-30에 승인받았다. 이어서 환경 상태 조회를 구현했다([design.md 4.2](design.md#42-상태-조회)). 다음은 Python 연동이다.
+> **진행 상태 (2026-12-29):** P0-1의 다리 겹침과 벌림까지 고쳤고 사용자가 영상을 보고 승인했다. 결과는 [done.md](done.md), 방식은 [design.md의 이동과 애니메이션](design.md#이동과-애니메이션)에 있다. 팔·허리·무릎(P0-3의 앞부분)도 2026-12-29에 승인받았다. 영역 배치와 물건 위치 조회도 구현했고, 그때 다시 생긴 제자리 회전과 멈춤을 집기·놓기에서 없앴다. 이것도 2026-12-29에 영상으로 승인받았다. 이어서 책 읽기를 구현했고([design.md 5.9](design.md#59-앉아서-책-읽기)) 2026-12-30에 영상으로 승인받았다. 2026-12-30에 `733a90a` 검토에서 나온 상태 처리 결함을 고쳤고, 이어서 책상 앞 의자와 컴퓨터 사용을 구현했다([design.md 5.10](design.md#510-컴퓨터-사용)). 이것은 2026-12-30에 승인받았다. 이어서 환경 상태 조회를 구현했다([design.md 4.2](design.md#42-상태-조회)). 같은 날 Python 연결과 `approach`도 구현했다([design.md 6](design.md#6-통신-및-실행-환경)). `approach`의 영상 승인과 `life.py` 연결이 남았다.
 >
 > **지금도 유효한 것은 2절(사용자가 정한 조건), 5절(도구와 백업), 6절(작업 규칙)이다.** 1·3·4절과 아래 두 검토 의견은 끝난 일의 기록이다.
 >
@@ -147,7 +147,10 @@ P0-1을 영상으로 승인받은 뒤 P0-3의 팔·허리·무릎, 영역 배치
 | 의자에서 책 읽기의 팔걸이 측정 | `SEAT=desk_chair_1 bash Private/Tools/desk.sh BookDeskShoot_60`, `python Private/Tools/rails.py BookDeskShoot_60` |
 | 컴퓨터 사용 영상 | `bash Private/Tools/desk.sh DeskShootMovie_30`, `python Private/Tools/deskfilm.py DeskShootMovie_30 <파일>` |
 | 상태 조회를 매 프레임 실제 모습과 비교 | `bash Private/Tools/desk.sh StateAll_60`, 번호가 오른 이유는 `python Private/Tools/statediff.py Private/TurnWork/StateAll_60.jsonl` |
-| 자동 시험 (지금 304개) | `bash Private/Tools/test.sh copy <이름>`, 원본은 `orig` |
+| 사물에 무작위로 다가가기 (멈춤, 다리 겹침) | `bash Private/Tools/near.sh NearRun_60 <10번 묶음의 수> <순서 번호>` |
+| 실제 Unity와 Python의 왕복 | Play 중에 `python Python/check_unity.py`. 창 없이는 사본에서 `run.sh copy BridgeScene.Play <이름>Real_60`을 뒤에 띄운다 |
+| Python 시험 | `python -m unittest discover -s Python/tests` |
+| 자동 시험 (지금 321개) | `bash Private/Tools/test.sh copy <이름>`, 원본은 `orig` |
 | 전체 회귀 시험 | `bash Private/Tools/full.sh` |
 | 무작위 목적지 60곳씩 걷기 | `bash Private/Tools/roams.sh "1 2 3" [fps]` |
 | 다리 겹침과 발 간격 측정 | `python Private/Tools/legs.py -v <기록>` |

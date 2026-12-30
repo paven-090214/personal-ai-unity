@@ -76,11 +76,13 @@ namespace PersonalAI.World
 
         public ObjectState Find(string id) => Objects.Find(item => item.Id == id);
 
-        public string ToJson() => JsonText.Write(new Dictionary<string, object>
+        public string ToJson() => JsonText.Write(Fields());
+
+        internal Dictionary<string, object> Fields() => new Dictionary<string, object>
         {
             ["schema_version"] = SchemaVersion, ["session_id"] = SessionId, ["revision"] = Revision,
             ["character"] = Fields(Character, true), ["objects"] = Objects.Select(item => Fields(item, true)), ["ended_actions"] = Ended.Select(Fields)
-        });
+        };
 
         // The same without its number and without what is measured.
         internal string Facts() => JsonText.Write(new object[] { Fields(Character, false), Objects.Select(item => Fields(item, false)), Ended.Select(Fields) });
@@ -136,7 +138,7 @@ namespace PersonalAI.World
             return fields;
         }
 
-        private static Dictionary<string, object> Fields(ActionRecord record)
+        internal static Dictionary<string, object> Fields(ActionRecord record)
         {
             var fields = Fields(record.Result);
             // What it had achieved has ended since.
@@ -144,7 +146,7 @@ namespace PersonalAI.World
             return fields;
         }
 
-        private static Dictionary<string, object> Fields(ActionResult result) => new Dictionary<string, object>
+        internal static Dictionary<string, object> Fields(ActionResult result) => new Dictionary<string, object>
         {
             ["action_id"] = result.ActionId, ["type"] = result.Type, ["target_id"] = result.TargetId,
             ["status"] = result.Status == ActionStatus.Accepted ? "running" : result.Status.ToString().ToLowerInvariant(), ["reason"] = result.Reason
